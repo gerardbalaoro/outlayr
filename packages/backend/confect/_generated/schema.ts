@@ -16,7 +16,9 @@ import installments from "./tables/installments";
 import ledgerCells from "./tables/ledgerCells";
 import mailState from "./tables/mailState";
 import mainBudget from "./tables/mainBudget";
+import mcpCreateRequests from "./tables/mcpCreateRequests";
 import merchantKnowledge from "./tables/merchantKnowledge";
+import merchantRules from "./tables/merchantRules";
 import openStats from "./tables/openStats";
 import outboundEmails from "./tables/outboundEmails";
 import outsideMoves from "./tables/outsideMoves";
@@ -65,7 +67,9 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   readonly ledgerCells: typeof ledgerCells;
   readonly mailState: typeof mailState;
   readonly mainBudget: typeof mainBudget;
+  readonly mcpCreateRequests: typeof mcpCreateRequests;
   readonly merchantKnowledge: typeof merchantKnowledge;
+  readonly merchantRules: typeof merchantRules;
   readonly openStats: typeof openStats;
   readonly outboundEmails: typeof outboundEmails;
   readonly outsideMoves: typeof outsideMoves;
@@ -113,7 +117,9 @@ const databaseSchema: $DatabaseSchema.DatabaseSchema<{
   ledgerCells,
   mailState,
   mainBudget,
+  mcpCreateRequests,
   merchantKnowledge,
+  merchantRules,
   openStats,
   outboundEmails,
   outsideMoves,
