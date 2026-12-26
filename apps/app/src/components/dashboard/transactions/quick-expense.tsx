@@ -40,6 +40,7 @@ export function useQuickExpense(text: string) {
 type Draft = NonNullable<ReturnType<typeof useQuickExpense>>;
 
 interface ReviewProps {
+    inline?: boolean;
     draft: Draft;
     onSaved: () => void;
     onCancel: () => void;
@@ -47,7 +48,7 @@ interface ReviewProps {
 
 const FIELD = "text-app-label flex min-w-0 flex-col gap-1.5";
 
-export function QuickExpenseReview({ draft, onSaved, onCancel }: ReviewProps) {
+export function QuickExpenseReview({ draft, onSaved, onCancel, inline = false }: ReviewProps) {
     const { filters, ledger } = useDashboard();
     const { form, record, quick } = useIntlayer("dashboard-transactions");
     const locale = useNumberLocale();
@@ -81,7 +82,9 @@ export function QuickExpenseReview({ draft, onSaved, onCancel }: ReviewProps) {
     });
     const review = useRef<HTMLFieldSetElement>(null);
     useOnMount(() => {
-        nameInput.current?.focus();
+        if (!inline) {
+            nameInput.current?.focus();
+        }
     });
     useEventListener(
         (listener: (event: KeyboardEvent) => void) => {
@@ -132,7 +135,7 @@ export function QuickExpenseReview({ draft, onSaved, onCancel }: ReviewProps) {
             ref={review}
             aria-label={quick.label.value}
             className="ph-no-capture @container flex min-w-0 flex-col gap-3"
-            data-motion="dissolve"
+            data-motion={inline ? undefined : "dissolve"}
         >
             <div className="grid grid-cols-2 gap-3 @min-[46rem]:grid-cols-5">
                 <label className={FIELD}>
@@ -145,7 +148,9 @@ export function QuickExpenseReview({ draft, onSaved, onCancel }: ReviewProps) {
                     </span>
                     <Input
                         aria-invalid={amount === null}
-                        className="font-mono tabular-nums"
+                        className={
+                            inline ? "text-app-spend font-mono font-medium tabular-nums" : "font-mono tabular-nums"
+                        }
                         inputMode="decimal"
                         value={amountText}
                         onChange={(event) => setAmountText(event.target.value)}
