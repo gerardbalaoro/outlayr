@@ -261,11 +261,13 @@ export const ROOT_STACK: readonly { group: RootStackGroup; screens: readonly Roo
             { chrome: "entrySheet", name: "transactions/[id]" },
             { chrome: "entrySheet", name: "transactions/transfers/[id]" },
             { chrome: "bareModal", name: "transactions/voice" },
+            { chrome: "bareModal", name: "transactions/dictate" },
             { chrome: "bareModal", name: "transactions/scan" },
             { chrome: "identityPicker", name: "transactions/identity" },
             { chrome: "pushed", name: "dev/refile-days" },
             { chrome: "titled", name: "dev/runway", titleKey: "nav.tab.runway" },
             { chrome: "headless", name: "dev/sheets" },
+            { chrome: "bareModal", name: "dev/ori" },
         ],
     },
 ];
