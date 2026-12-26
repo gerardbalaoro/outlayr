@@ -11,7 +11,7 @@ import { useLayoutMirror, useOnChange, useOnMount, useTimers } from "@outlayr/sh
 import { useHotkeys } from "@tanstack/react-hotkeys";
 import { useMatch } from "@tanstack/react-router";
 import { Button } from "panelui-web/button";
-import { useRef, useState } from "react";
+import { Fragment, useRef, useState } from "react";
 import type { ComponentProps, ReactNode, RefObject } from "react";
 import { useIntlayer, useLocale } from "react-intlayer";
 import { toast } from "sonner";
@@ -26,10 +26,11 @@ import { ConfirmDialog } from "@/components/ui/confirm-dialog";
 import { Kbd } from "@/components/ui/kbd";
 import type { Ledger } from "@/lib/dashboard-series-ledger";
 import { periodOf } from "@/lib/dashboard-series-period";
-import { useDisplayFormat } from "@/lib/ledger-settings";
+import { useDisplayFormat, useMetaValue } from "@/lib/ledger-settings";
 import { photoSrc } from "@/lib/photo-src";
 import { authorBucket, FORMER_AUTHORS } from "@/lib/profile-authors";
 import { useProfileMembers } from "@/lib/profile-sharing";
+import { cn } from "@/lib/utils";
 
 import { useDateFormat, usePeriodTitle } from "../home/format";
 import { figureOf } from "../home/rows";
@@ -42,6 +43,7 @@ import { emptyOf } from "./empty-state";
 import { EntryDraftPane, EntryDraftSheet } from "./entry-draft-lazy";
 import { handPaneFocus } from "./entry-pane-shell";
 import { EntryDetail, EntrySheet } from "./entry-sheet";
+import { ExpenseWeek } from "./expense-week";
 import type { ExportOptions } from "./export-dialog";
 import { ExportDialog } from "./export-dialog-lazy";
 import { FilterPanel, useAmountLabel } from "./filter-row";
@@ -116,11 +118,22 @@ const groupsByDay = (sort: Sort) => sort === "newest" || sort === "oldest";
 const contentKeyOf = (byMerchant: boolean, viewId: string | null, tab: Tab) =>
     byMerchant ? "merchant" : (viewId ?? tab);
 
-function panelOf(byMerchant: boolean, docked: boolean, selected: FoldedRow | null) {
-    const fullWidth = byMerchant;
-    const inlineDetail = docked && !fullWidth;
-    return { fullWidth, sheetRow: selected !== null && !inlineDetail ? selected : null };
+function panelOf(byMerchant: boolean, docked: boolean, selected: FoldedRow | null, drafting: boolean, setup: boolean) {
+    const inspector = docked && (drafting || (!byMerchant && selected !== null));
+    const split = inspector && !setup;
+    return {
+        inspector,
+        sheetRow: inspector ? null : selected,
+        gridClass: cn("grid min-h-0 min-w-0 flex-1 grid-cols-1", split && "xl:grid-cols-[400px_minmax(0,1fr)]"),
+        listClass: cn("flex min-h-0 min-w-0 flex-col", split && "xl:border-e xl:pe-4", inspector && setup && "hidden"),
+    };
 }
+
+const showsWeek = (query: PageQuery, inspector: boolean, byMerchant: boolean) =>
+    !inspector && !byMerchant && query.batch === undefined && (query.tab === "all" || query.tab === "expenses");
+
+const showsSetup = (fresh: boolean, query: PageQuery, count: number, view: SavedView | null) =>
+    fresh && query.tab === "all" && !query.q && !filteredView(count, query) && !view;
 
 const authorOf = (authors: EntryAuthors, selected: FoldedRow | null) =>
     selected && authors.shared ? authors.labelOf(authors.authorOf(selected)) : null;
@@ -749,18 +762,23 @@ interface KeysProps {
     surface: RefObject<HTMLElement | null>;
 }
 
-const PREVENT_DEFAULT = { preventDefault: true } as const;
 const LIST_KEY_OPTIONS = { ignoreDefaultPrevented: true, ignoreInputs: true } as const;
 
 /** List and detail keys only act while focus is in this screen or on the page body; overlays pause them. */
 function Keys({ onClear, onOpen, onPick, onStep, searchField, surface }: KeysProps) {
     const when = useHandler((event: KeyboardEvent, run: () => void) => {
         const { target } = event;
+        if (target instanceof Element && target.closest("[data-quick-expense]")) {
+            return;
+        }
         if (
             target === document.body ||
             target === document.documentElement ||
             (target instanceof Node && surface.current?.contains(target) === true)
         ) {
+            if (event.key === "/" || event.key === " ") {
+                event.preventDefault();
+            }
             run();
         }
     });
@@ -772,11 +790,11 @@ function Keys({ onClear, onOpen, onPick, onStep, searchField, surface }: KeysPro
     const clear = useHandler((event: KeyboardEvent) => when(event, onClear));
     useHotkeys(
         [
-            { callback: slash, hotkey: "/", options: PREVENT_DEFAULT },
+            { callback: slash, hotkey: "/" },
             { callback: next, hotkey: "J" },
             { callback: previous, hotkey: "K" },
             { callback: open, hotkey: "Enter" },
-            { callback: pick, hotkey: "Space", options: PREVENT_DEFAULT },
+            { callback: pick, hotkey: "Space" },
             { callback: clear, hotkey: "Escape" },
         ],
         LIST_KEY_OPTIONS
@@ -805,6 +823,7 @@ export function TransactionsScreen({ search, setSearch }: TransactionsScreenProp
     const date = useDateFormat();
     const periodTitle = usePeriodTitle(ledger.firstDayOfMonth, filters.currentKey);
     const { money } = useDisplayFormat();
+    const amountsHidden = useMetaValue("hideAmounts") === "true";
     const amountLabel = useAmountLabel();
     const docked = useDocked();
     const searchField = useRef<HTMLInputElement>(null);
@@ -1147,6 +1166,7 @@ export function TransactionsScreen({ search, setSearch }: TransactionsScreenProp
     };
 
     const fresh = isFresh(ledger);
+    const setup = showsSetup(fresh, query, applied.length, view);
     const latestDay = latestActivityDay(ledger);
     const totals = tally(ledger, rows);
     const splits = splitsOf({
@@ -1350,6 +1370,9 @@ export function TransactionsScreen({ search, setSearch }: TransactionsScreenProp
         (query.min === null && query.max === null ? 0 : 1);
 
     const results = () => {
+        if (setup) {
+            return null;
+        }
         if (merchants && rows.length > 0) {
             return (
                 <MerchantGroups
@@ -1490,7 +1513,7 @@ export function TransactionsScreen({ search, setSearch }: TransactionsScreenProp
         </>
     );
     const footer = () => {
-        if (queuing || byMerchant || (rows.length === 0 && transfers)) {
+        if (setup || queuing || byMerchant || (rows.length === 0 && transfers)) {
             return null;
         }
         return (
@@ -1540,8 +1563,8 @@ export function TransactionsScreen({ search, setSearch }: TransactionsScreenProp
                     </>
                 ) : null}
                 <div className="ms-auto flex flex-wrap items-center gap-x-4 gap-y-1">
-                    {rows.length === 0 ? footerZeroes() : footerFigures()}
-                    {perPerson
+                    {!amountsHidden && (rows.length === 0 ? footerZeroes() : footerFigures())}
+                    {perPerson && !amountsHidden
                         ? splits.map((split) => (
                               <Figure
                                   key={split.id}
@@ -1599,7 +1622,7 @@ export function TransactionsScreen({ search, setSearch }: TransactionsScreenProp
         </>
     );
 
-    const { fullWidth, sheetRow } = panelOf(byMerchant, docked, selected);
+    const { inspector, sheetRow, gridClass, listClass } = panelOf(byMerchant, docked, selected, drafting, setup);
     const queueSheet = queueSheetOf(queuing, docked, search.entry !== undefined, queue.active);
     const queueSheetOpen = queueSheet.open === true;
     const queueSheetRow = queueSheet.row;
@@ -1657,7 +1680,8 @@ export function TransactionsScreen({ search, setSearch }: TransactionsScreenProp
                 reviewing={reviewing}
                 search={search}
                 setSearch={filtering}
-                setup={fresh}
+                setup={setup}
+                toolbar={toolbar()}
                 tab={query.tab}
                 transfers={transfers}
                 view={view}
@@ -1665,36 +1689,34 @@ export function TransactionsScreen({ search, setSearch }: TransactionsScreenProp
                 views={saved.views}
             />
             <StatusBars />
-            {queueDoneView ??
-                (fullWidth ? (
-                    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-                        {batchHeader}
-                        {toolbar()}
-                        <div className="flex min-w-0 shrink-0 flex-col gap-2 py-2 empty:hidden">{notices()}</div>
-                        <RowsSurface
-                            className="@container flex min-h-0 min-w-0 flex-1 [scrollbar-width:none] flex-col py-2 xl:overflow-y-auto xl:overscroll-contain [&::-webkit-scrollbar]:hidden"
-                            key={contentKeyOf(byMerchant, view?.id ?? null, query.tab)}
-                        >
-                            {results()}
-                        </RowsSurface>
-                    </div>
-                ) : (
-                    <>
-                        {batchHeader}
-                        <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 xl:grid-cols-[400px_minmax(0,1fr)]">
-                            <section className="xl:border-border flex min-h-0 min-w-0 flex-col xl:border-e xl:pe-4">
-                                {toolbar()}
-                                {kpis()}
-                                <div className="flex min-w-0 shrink-0 flex-col gap-2 py-2 empty:hidden">
-                                    {notices()}
+            {queueDoneView ?? (
+                <>
+                    {batchHeader}
+                    <div className={gridClass}>
+                        <section className={listClass}>
+                            {kpis()}
+                            <div className="flex min-w-0 shrink-0 flex-col gap-2 py-2 empty:hidden">{notices()}</div>
+                            <RowsSurface className="@container flex min-h-0 min-w-0 flex-1 [scrollbar-width:none] flex-col xl:-mx-[9px] xl:overflow-y-auto xl:overscroll-contain xl:px-[9px] [&::-webkit-scrollbar]:hidden">
+                                <div className={showsWeek(query, inspector, byMerchant) ? "contents" : "hidden"}>
+                                    <ExpenseWeek
+                                        fresh={setup}
+                                        weekRows={(custom) => {
+                                            const week = list.rows({ ...params, custom, span: undefined });
+                                            return byAuthor(week, query, authors).filter((row) =>
+                                                inTab(query.tab, row, list.review)
+                                            );
+                                        }}
+                                        range={period.range}
+                                        onAdd={openAdd}
+                                        onWeek={(range) => filtering({ ...range, period: null, span: null })}
+                                    />
                                 </div>
-                                <RowsSurface
-                                    className="@container flex min-h-0 min-w-0 flex-1 [scrollbar-width:none] flex-col pt-1 xl:-mx-[9px] xl:overflow-y-auto xl:overscroll-contain xl:px-[9px] [&::-webkit-scrollbar]:hidden"
-                                    key={contentKeyOf(false, view?.id ?? null, query.tab)}
-                                >
+                                <Fragment key={contentKeyOf(byMerchant, view?.id ?? null, query.tab)}>
                                     {results()}
-                                </RowsSurface>
-                            </section>
+                                </Fragment>
+                            </RowsSurface>
+                        </section>
+                        {inspector ? (
                             <DeskDock
                                 author={author}
                                 categoryRequest={categoryRequest}
@@ -1711,13 +1733,14 @@ export function TransactionsScreen({ search, setSearch }: TransactionsScreenProp
                                 position={position}
                                 queue={queueChrome}
                                 revision={merchantSaves}
-                                row={docked ? selected : null}
+                                row={selected}
                                 step={stepDir}
                             />
-                        </div>
-                        {footer()}
-                    </>
-                ))}
+                        ) : null}
+                    </div>
+                    {footer()}
+                </>
+            )}
             <ViewDialogs
                 dialog={dialog}
                 entries={(each) => viewCounts.get(each.id) ?? 0}
