@@ -171,6 +171,7 @@ type TransactionFormProps = TransactionFormShared &
     (
         | {
               copyOf?: LogAgainDraft;
+              fromEmptyLog?: boolean;
               keypad?: { expand: () => void; expanded: boolean };
               mode: "create";
               seed?: TransactionSeed;
@@ -327,6 +328,7 @@ export function TransactionForm(props: TransactionFormProps) {
                 carry: (savedId) => lookup.carry(savedId, value, entry.currency),
                 db,
                 draft: entry.draft,
+                fromEmptyLog: props.mode === "create" && props.fromEmptyLog,
                 initial,
                 installments: (input, writeExtras) => installmentOrder.save(input, amount, writeExtras),
                 pendingCategory: entry.pendingCategory,
