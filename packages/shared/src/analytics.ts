@@ -3,7 +3,15 @@ import * as Schema from "effect/Schema";
 import type { PostHog, Properties } from "posthog-js";
 
 import type { Surface } from "./analytics-privacy";
-import { LEGACY_CONSENT, protectEvent, publicPage, safeUrl, syncRefusals } from "./analytics-privacy";
+import {
+    ASK_FIRST,
+    BANNER_GRANTS,
+    LEGACY_CONSENT,
+    protectEvent,
+    publicPage,
+    safeUrl,
+    syncRefusals,
+} from "./analytics-privacy";
 
 export type Consent = "denied" | "granted" | "pending";
 
@@ -15,49 +23,6 @@ export class AnalyticsLoadError extends Schema.TaggedError<AnalyticsLoadError>()
         return `The ${this.client} analytics client failed to load.`;
     }
 }
-
-const ASK_FIRST = new Set([
-    "AT",
-    "AX",
-    "BE",
-    "BG",
-    "CY",
-    "CZ",
-    "DE",
-    "DK",
-    "EE",
-    "ES",
-    "FI",
-    "FR",
-    "GB",
-    "GF",
-    "GP",
-    "GR",
-    "HR",
-    "HU",
-    "IE",
-    "IS",
-    "IT",
-    "LI",
-    "LT",
-    "LU",
-    "LV",
-    "MF",
-    "MQ",
-    "MT",
-    "NL",
-    "NO",
-    "PL",
-    "PT",
-    "RE",
-    "RO",
-    "SE",
-    "SI",
-    "SK",
-    "T1",
-    "XX",
-    "YT",
-]);
 
 // Loaded on start rather than imported: posthog-js was over a third of the chunk every page waits on.
 let posthog: PostHog | null = null;
@@ -77,14 +42,13 @@ function notify() {
 }
 
 const INTERACTIONS = ["keydown", "pointerdown", "scroll"] as const;
-const REPLAY_CHOICE = "outlayr.replayAllowed";
 let site = false;
 let consentKey: string | undefined;
 
 // PostHog also reports automatic opt-in as granted. Only a visitor's own choice can allow replay.
 function allowsReplay(client: PostHog) {
     try {
-        return site && client.has_opted_in_capturing() && localStorage.getItem(REPLAY_CHOICE) === "true";
+        return site && client.has_opted_in_capturing() && localStorage.getItem(BANNER_GRANTS.replay) === "true";
     } catch {
         return false;
     }
@@ -129,6 +93,15 @@ export const startAnalytics = Effect.fn("Analytics.start")(function* startAnalyt
         try: () => import("posthog-js"),
     });
     site = surface === "site";
+    if (site) {
+        // Evaluating the module and starting it are each a long task on a phone. Input can run between them.
+        yield* Effect.promise(
+            () =>
+                new Promise<void>((resolve) => {
+                    setTimeout(resolve, 0);
+                })
+        );
+    }
     const marketing = publicPage(surface, new URL(location.href));
     try {
         const key = LEGACY_CONSENT + token;
@@ -264,9 +237,9 @@ export function chooseConsent(granted: boolean) {
     if (site) {
         try {
             if (granted) {
-                localStorage.setItem(REPLAY_CHOICE, "true");
+                localStorage.setItem(BANNER_GRANTS.replay, "true");
             } else {
-                localStorage.removeItem(REPLAY_CHOICE);
+                localStorage.removeItem(BANNER_GRANTS.replay);
             }
         } catch {
             // Blocked storage disables recording without blocking the cookie choice.

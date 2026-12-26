@@ -11,12 +11,17 @@ import { hubTrail, itemList, ldJson, pageMeta } from "@/lib/seo";
 export const prerender = false;
 
 const { locale } = useLocale();
-const redirect = await cmsHub("posts", locale);
+const [redirect, entries] = await Promise.all([
+    cmsHub("posts", locale),
+    postsIn(locale).catch((cause: unknown) => new Error("Failed to list posts", { cause })),
+]);
 if (redirect) {
     return redirect;
 }
+if (entries instanceof Error) {
+    throw entries;
+}
 const blog = useCopy("blog");
-const entries = await postsIn(locale);
 const posts = entries.map(({ date, lead, minutes, shipped, slug, title }) => ({
     date,
     lead,

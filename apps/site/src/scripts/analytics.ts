@@ -10,7 +10,7 @@ const TOKEN = import.meta.env.PROD ? ENV.VITE_PUBLIC_POSTHOG_PROJECT_TOKEN : und
 function visitorCountry() {
     const [navigation] = performance.getEntriesByType("navigation");
     return navigation instanceof PerformanceNavigationTiming
-        ? (navigation.serverTiming.find(({ name }) => name === "geo")?.description ?? null)
+        ? navigation.serverTiming?.find(({ name }) => name === "geo")?.description || null
         : null;
 }
 
@@ -20,7 +20,8 @@ const select = choice?.querySelector("select");
 
 function showConsent() {
     const consent = readConsent();
-    if (banner) {
+    if (banner && consent !== null) {
+        banner.dataset.live = "";
         banner.hidden = !(askForConsent() || askForAdsConsent());
     }
     if (choice && select) {
@@ -31,7 +32,8 @@ function showConsent() {
 
 banner?.addEventListener("click", ({ target }) => {
     const button = target instanceof Element ? target.closest<HTMLElement>("[data-consent-choice]") : null;
-    if (button) {
+    // PostHog drops a choice made before it starts, so lib/early-consent.ts has stored that one.
+    if (button && readConsent() !== null) {
         const granted = button.dataset.consentChoice === "granted";
         chooseAds(granted);
         chooseCookies(granted);

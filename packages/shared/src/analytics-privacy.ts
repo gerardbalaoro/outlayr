@@ -9,6 +9,57 @@ export type Surface = "app" | "site";
 
 export const LEGACY_CONSENT = "__ph_opt_in_out_";
 
+/** What Allow on the cookie banner covers on top of PostHog's own record. */
+export const BANNER_GRANTS = {
+    ads: "outlayr.adsAllowed",
+    affiliate: "outlayr.affiliateAllowed",
+    replay: "outlayr.replayAllowed",
+} as const;
+
+/** Countries where nothing is stored until the visitor answers the cookie banner. */
+export const ASK_FIRST = new Set([
+    "AT",
+    "AX",
+    "BE",
+    "BG",
+    "CY",
+    "CZ",
+    "DE",
+    "DK",
+    "EE",
+    "ES",
+    "FI",
+    "FR",
+    "GB",
+    "GF",
+    "GP",
+    "GR",
+    "HR",
+    "HU",
+    "IE",
+    "IS",
+    "IT",
+    "LI",
+    "LT",
+    "LU",
+    "LV",
+    "MF",
+    "MQ",
+    "MT",
+    "NL",
+    "NO",
+    "PL",
+    "PT",
+    "RE",
+    "RO",
+    "SE",
+    "SI",
+    "SK",
+    "T1",
+    "XX",
+    "YT",
+]);
+
 // Carry withdrawals into the current project without letting an older tab grant consent for it.
 // A fresh explicit grant can supersede a refusal already seen, even if the old client is never opened again.
 export function syncRefusals(storage: Storage, key: string, explicitGrant = false) {
