@@ -61,7 +61,7 @@ export default GroupSpec.make()
     .addFunction(
         FunctionSpec.internalMutation({
             name: "createAccount",
-            args: () => ({ ...CreateAccountInput, user: McpUser }),
+            args: () => ({ ...CreateAccountInput, logoVerified: Schema.optional(Schema.Boolean), user: McpUser }),
             returns: () => CreatedAccount,
         })
     )

@@ -9,6 +9,7 @@ import * as Clock from "effect/Clock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Record from "effect/Record";
 
 import type { AccountsDoc, TransfersDoc } from "./_generated/docs";
 import { FunctionImpl } from "./_generated/server";
@@ -17,11 +18,20 @@ import accountsTable from "./_generated/tables/accounts";
 import transfersTable from "./_generated/tables/transfers";
 import { scheduleBudgetAlertCheck } from "./lib/budgetAlerts";
 import { scheduleCellRefresh } from "./lib/ledgerCells";
-import { handleErrors, managementError, requirePro, writeRates } from "./lib/mcpManagement";
+import {
+    createId,
+    handleErrors,
+    managementError,
+    requirePro,
+    validateArtwork,
+    verifiedImageKey,
+    writeRates,
+} from "./lib/mcpManagement";
 import { MAX_AMOUNT } from "./lib/sanitizeLimits";
 import { seqCounter } from "./lib/syncGuards";
 import { entryInstant, fold, keyedLocalId, MCP_DEVICE_ID } from "./mcpEntries";
-import { zoneOffset } from "./mcpLedger.impl";
+import { accountSettings, zoneOffset } from "./mcpLedger.impl";
+import type { AccountOptions } from "./mcpManagement";
 import spec from "./mcpManagement.spec";
 
 const MAX_NAME_LENGTH = 120;
@@ -37,6 +47,7 @@ const accountRows = Effect.fn("McpAccounts.rows")(function* accountRows(userId: 
 const liveAccounts = (rows: readonly AccountsDoc[]) => rows.filter((row) => row.deletedAt === null);
 
 const accountView = (row: AccountsDoc) => ({
+    ...accountSettings(row),
     archived: (row.archivedAt ?? null) !== null,
     currency: row.currency,
     id: row.localId,
@@ -78,6 +89,57 @@ const positiveAmount = Effect.fn("McpAccounts.positiveAmount")(function* positiv
     }
     return rounded;
 });
+
+const resolveSettings = Effect.fn("McpAccounts.resolveSettings")(function* resolveSettings(
+    userId: string,
+    options: AccountOptions,
+    kind: string,
+    currency: string,
+    row?: AccountsDoc
+) {
+    const { artwork, creditLimit, paymentDay, statementDay } = options;
+    if (
+        (creditLimit !== undefined || statementDay !== undefined || paymentDay !== undefined) &&
+        (kind !== "liability" || row?.loanTermMonths != null)
+    ) {
+        return yield* managementError("Only a card can have a credit limit or billing cycle.");
+    }
+    let limit = row?.creditLimit ?? null;
+    if (creditLimit !== undefined) {
+        limit = creditLimit === null ? null : yield* positiveAmount(creditLimit, currency, "credit limit");
+    }
+    const close = statementDay === undefined ? (row?.statementDay ?? null) : statementDay;
+    const due = paymentDay === undefined ? (row?.paymentDay ?? null) : paymentDay;
+    if (
+        (statementDay !== undefined || paymentDay !== undefined) &&
+        ((close === null) !== (due === null) ||
+            [close, due].some((day) => day !== null && (!Number.isInteger(day) || day < 1 || day > 31)))
+    ) {
+        return yield* managementError("Set statementDay and paymentDay to days 1 through 31, or clear both.");
+    }
+    const card = { creditLimit: limit, paymentDay: due, statementDay: close };
+    if (artwork === undefined && row) {
+        const { customColor, emoji, icon, imageColor, imageKey } = row;
+        return { ...card, customColor, emoji, icon, imageColor, imageKey };
+    }
+    const { color = null, emoji = null, icon = null, imageKey = null, website } = artwork ?? {};
+    const error = validateArtwork({ color, emoji, icon });
+    if (error) {
+        return yield* error;
+    }
+    if ([emoji, icon, imageKey, website].filter((value) => value != null).length > 1) {
+        return yield* managementError("Choose only one of emoji, icon, imageKey or website.");
+    }
+    const key =
+        imageKey === null && website === undefined
+            ? null
+            : yield* verifiedImageKey(userId, imageKey ?? undefined, website);
+    return { ...card, customColor: color, emoji, icon, imageColor: null, imageKey: key };
+});
+
+function sameSettings(row: AccountsDoc, settings: Effect.Success<ReturnType<typeof resolveSettings>>) {
+    return Record.keys(settings).every((key) => (row[key] ?? null) === settings[key]);
+}
 
 const transferView = (row: TransfersDoc, offsetAt: OffsetAt) => ({
     amount: row.fromAmount,
@@ -135,20 +197,30 @@ export const createAccount = FunctionImpl.make(spec, "createAccount", (args) =>
             : SecureRandom.uuidV4Unsafe();
         const rows = yield* accountRows(userId);
         const existing = rows.find((row) => row.localId === localId);
+        // Account IDs predate namespaced request fingerprints. Keep their original derivation for retries.
+        if (args.idempotencyKey) {
+            const { color, emoji, icon, imageKey, website } = args.artwork ?? {};
+            const matchesUntracked =
+                existing &&
+                existing.name === name &&
+                toAccountKind(existing.kind) === kind &&
+                existing.currency === currency &&
+                existing.initialBalance === initialBalance;
+            const card = [args.creditLimit ?? null, args.statementDay ?? null, args.paymentDay ?? null];
+            const look = [color ?? null, emoji ?? null, icon ?? null, imageKey ?? null, website ?? null];
+            const input = [name, kind, currency, initialBalance, ...card, ...look];
+            yield* createId(userId, "account", args.idempotencyKey, input, matchesUntracked);
+        }
         if (existing) {
             if (existing.deletedAt !== null) {
                 return yield* managementError("This account was deleted.");
             }
-            if (
-                existing.name !== name ||
-                toAccountKind(existing.kind) !== kind ||
-                existing.currency !== currency ||
-                existing.initialBalance !== initialBalance
-            ) {
-                return yield* managementError("This idempotencyKey was already used for a different account.");
-            }
             return createdAccountView(existing);
         }
+        if (args.artwork?.website !== undefined && !args.logoVerified) {
+            return yield* managementError("Outlayr could not find a logo for that website.");
+        }
+        const settings = yield* resolveSettings(userId, args, kind, currency);
         const live = liveAccounts(rows);
         const problem = nameProblem(live, null, name);
         if (problem !== null) {
@@ -160,33 +232,27 @@ export const createAccount = FunctionImpl.make(spec, "createAccount", (args) =>
         const counter = yield* seqCounter(userId);
         const writer = yield* DatabaseWriter;
         yield* writer.table(accountsTable).insert({
+            ...settings,
             archivedAt: null,
             checkedAt: null,
-            creditLimit: null,
             currency,
-            customColor: null,
             dateCreated: now,
             deletedAt: null,
             deviceId: MCP_DEVICE_ID,
-            emoji: null,
-            icon: null,
-            imageColor: null,
-            imageKey: null,
             initialBalance,
             initialBalanceDate: now,
             initialBalanceUsd: opening.amountUsd,
             kind,
             localId,
             name,
-            paymentDay: null,
             seq: counter.nextSeq,
             sortOrder: live.reduce((next, row) => Math.max(next, row.sortOrder + 1), 0),
-            statementDay: null,
             updatedAt: now,
             userId,
         });
         yield* counter.advanceTo(counter.nextSeq + 1);
         return {
+            ...accountSettings(settings),
             currency,
             id: localId,
             initialBalance,
@@ -218,9 +284,10 @@ export const updateAccount = FunctionImpl.make(spec, "updateAccount", (args) =>
         if (row.seq !== expectedVersion) {
             return yield* managementError("Account changed. Read its current version and try again.");
         }
+        const settings = yield* resolveSettings(userId, args, toAccountKind(row.kind), row.currency, row);
         const name = requestedName === undefined ? row.name : requestedName.trim();
         const isArchived = archived === undefined ? (row.archivedAt ?? null) !== null : archived;
-        if (name === row.name && isArchived === ((row.archivedAt ?? null) !== null)) {
+        if (sameSettings(row, settings) && name === row.name && isArchived === ((row.archivedAt ?? null) !== null)) {
             return accountView(row);
         }
         if (name !== row.name) {
@@ -233,6 +300,7 @@ export const updateAccount = FunctionImpl.make(spec, "updateAccount", (args) =>
         const counter = yield* seqCounter(userId);
         const writer = yield* DatabaseWriter;
         const change = {
+            ...settings,
             archivedAt: isArchived ? (row.archivedAt ?? now) : null,
             deviceId: MCP_DEVICE_ID,
             name,

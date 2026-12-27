@@ -124,7 +124,22 @@ export const SpendingSummary = Schema.Struct({
     to: Schema.String,
 });
 
+export const AccountSettings = {
+    artwork: Schema.NullOr(
+        Schema.Struct({
+            color: Schema.NullOr(Schema.String),
+            emoji: Schema.NullOr(Schema.String),
+            icon: Schema.NullOr(Schema.String),
+            imageKey: Schema.NullOr(Schema.String),
+        })
+    ),
+    creditLimit: Schema.NullOr(Schema.Number),
+    paymentDay: Schema.NullOr(Schema.Number),
+    statementDay: Schema.NullOr(Schema.Number),
+};
+
 export const AccountBalance = Schema.Struct({
+    ...AccountSettings,
     balance: Schema.Number,
     balanceInMainCurrency: Schema.Number,
     currency: Schema.String,

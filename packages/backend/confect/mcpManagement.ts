@@ -2,7 +2,7 @@ import { EntryKind } from "@outlayr/money/ledger-view";
 import * as Schema from "effect/Schema";
 
 import { FoundMerchant } from "./mcpEntries";
-import { BudgetStanding } from "./mcpLedger";
+import { AccountSettings, BudgetStanding } from "./mcpLedger";
 
 const Id = Schema.String;
 const Version = Schema.Number;
@@ -72,7 +72,25 @@ export const SavedBudget = Schema.Struct({
 const AccountKind = Schema.Literals(["asset", "liability", "person"]);
 const CreatedAccountKind = Schema.Literals(["asset", "liability"]);
 
+const AccountOptions = {
+    artwork: Schema.optional(
+        Schema.NullOr(
+            Schema.Struct({
+                ...CategoryArtwork,
+                imageKey: ArtworkValue,
+                website: Schema.optional(Schema.String),
+            })
+        )
+    ),
+    creditLimit: Schema.optional(AccountSettings.creditLimit),
+    paymentDay: Schema.optional(AccountSettings.paymentDay),
+    statementDay: Schema.optional(AccountSettings.statementDay),
+};
+
+export type AccountOptions = Schema.Struct.Type<typeof AccountOptions>;
+
 export const CreateAccountInput = {
+    ...AccountOptions,
     currency: Schema.String,
     idempotencyKey: Schema.optional(Schema.String),
     initialBalance: Schema.optional(Schema.Number),
@@ -80,28 +98,23 @@ export const CreateAccountInput = {
     name: Name,
 };
 export const UpdateAccountInput = {
+    ...AccountOptions,
     accountId: Id,
     archived: Schema.optional(Schema.Boolean),
     expectedVersion: Version,
     name: Schema.optional(Name),
 };
-export const Account = Schema.Struct({
-    archived: Schema.Boolean,
+const AccountFields = {
+    ...AccountSettings,
     currency: Schema.String,
     id: Id,
     initialBalance: Schema.Number,
     kind: AccountKind,
     name: Name,
     version: Version,
-});
-export const CreatedAccount = Schema.Struct({
-    currency: Schema.String,
-    id: Id,
-    initialBalance: Schema.Number,
-    kind: AccountKind,
-    name: Name,
-    version: Version,
-});
+};
+export const Account = Schema.Struct({ ...AccountFields, archived: Schema.Boolean });
+export const CreatedAccount = Schema.Struct(AccountFields);
 
 export const LogTransferInput = {
     amount: Schema.Number,
