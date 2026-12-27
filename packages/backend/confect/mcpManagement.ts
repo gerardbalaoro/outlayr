@@ -122,6 +122,7 @@ export const LogTransferInput = {
     fromAccountId: Id,
     idempotencyKey: Schema.optional(Schema.String),
     note: Schema.optional(Schema.String),
+    timestamp: Schema.optional(Schema.String),
     toAccountId: Id,
     toAmount: Schema.optional(Schema.Number),
 };
@@ -132,6 +133,7 @@ export const LoggedTransfer = Schema.Struct({
     from: Name,
     id: Id,
     note: Schema.String,
+    timestamp: Schema.String,
     to: Name,
     toAmount: Schema.Number,
     toCurrency: Schema.String,
@@ -176,6 +178,7 @@ export const Installments = Schema.Struct({
                 id: Id,
                 note: Schema.String,
                 planIds: Schema.mutable(Schema.Array(Id)),
+                timestamp: Schema.String,
             })
         )
     ),
