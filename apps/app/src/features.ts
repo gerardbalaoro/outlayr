@@ -157,11 +157,11 @@ export const features = {
     },
     usage: {
         link: "/settings/usage",
-        proves: "Usage leads with captures left over a thin bar, keeps phone automatic entries separate from 30-day server captures, shows ledger counts and opens hourly refill details.",
+        proves: "Usage leads with one monthly allowance for automatic entries, shows ledger counts and opens hourly refill details.",
         says: ["usage", "captures left", "my limits", "automatic entries"],
         steps: [
-            { see: "You have 10 captures left." },
-            { see: "Automatic entries on your phone" },
+            { see: "You have 10 automatic entries left." },
+            { see: "Resets" },
             { see: "Accounts and people" },
             { see: "Hourly refills" },
             { press: 'text="View details"' },
@@ -174,7 +174,7 @@ export const features = {
         says: ["plan", "upgrade", "choose a plan", "pricing"],
         steps: [
             { see: "Choose a plan" },
-            { see: "Automatic entries / month on phone" },
+            { see: "Automatic entries / month" },
             { see: "Personal sync and web access" },
             { see: "Bank sync" },
             { press: 'label="Pro + Banking"' },
@@ -189,7 +189,7 @@ export const features = {
         says: ["paywall", "pro", "subscribe", "pro and banking"],
         steps: [
             { see: "Choose a plan" },
-            { see: "Automatic entries / month on phone" },
+            { see: "Automatic entries / month" },
             { see: "Personal sync and web access" },
             { see: "Bank sync" },
             { see: "Typing is free. Short waits still apply to voice and scans on every plan." },
