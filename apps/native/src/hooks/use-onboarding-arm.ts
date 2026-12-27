@@ -1,16 +1,19 @@
 import * as Schema from "effect/Schema";
+import { channel } from "expo-updates";
 import { useState } from "react";
 
 import { useDatabase } from "@/contexts/local-data-context";
 import { useMeta } from "@/data/app-meta";
 import { OnboardingArm } from "@/domain/onboarding-arm";
-import { useWhen } from "@/lib/lifecycle";
+import { useMirror, useWhen } from "@/lib/lifecycle";
 import { chooseOnboardingArm } from "@/lib/onboarding-arm";
+import { researchClient } from "@/lib/posthog";
 import { SILENT } from "@/state/atom-command";
 import { setOnboardingArmCommand } from "@/state/onboarding-commands";
 import { useAtomAction } from "@/state/use-atom-action";
 
 const isArm = Schema.is(OnboardingArm);
+const TESTING_BUILD = __DEV__ || channel === "preview";
 
 /**
  * The first-run entry decides the arm once and stores it, so a relaunch mid-flow keeps the same screens.
@@ -22,10 +25,13 @@ export function useChosenOnboardingArm(forced?: string): OnboardingArm | null {
     const [unsaved, setUnsaved] = useState(false);
     // The later screens read the stored arm, so an arm that can't be stored runs the current flow, which needs none.
     const save = useAtomAction(setOnboardingArmCommand, { onFailure: () => setUnsaved(true) }, SILENT);
-    // Dev builds take `?arm=` so a device replay can reach either arm without the live flag.
-    const override = __DEV__ && isArm(forced) ? forced : null;
-    useWhen(override !== null && override !== stored, () => {
+    // Dev and preview builds take `?arm=` so a device replay can reach any arm without the live flags.
+    const override = TESTING_BUILD && isArm(forced) ? forced : null;
+    // Once per link: an earlier entry still on the stack holds its own `?arm=`, and two that both insist never settle.
+    useMirror([override], () => {
         if (override !== null) {
+            // Preview builds report to PostHog, so a forced run must not keep the label of the arm it was dealt.
+            researchClient()?.register({ onboarding_flow: "forced" });
             save({ arm: override, db });
         }
         return undefined;
@@ -45,4 +51,8 @@ export function useChosenOnboardingArm(forced?: string): OnboardingArm | null {
 /** Only installs the short arm enrolled get its extras; anyone onboarded before the experiment reads null. */
 export function useShortOnboarding(): boolean {
     return useMeta(useDatabase(), "onboardingArm") === "short";
+}
+
+export function useOriOnboarding(): boolean {
+    return useMeta(useDatabase(), "onboardingArm") === "ori";
 }
