@@ -1,9 +1,9 @@
 import { ANCHOR_PAIR_CATALOG, PAIRS_PER_PAGE } from "@outlayr/backend/confect/exchangeRates";
 import { isUsdValued } from "@outlayr/money/currency";
 import { utcDateString } from "@outlayr/money/dates";
-import { parseFavourites } from "@outlayr/money/favourite-currencies";
-import { settingsOf } from "@outlayr/money/ledger-view";
+import { heldCurrencies } from "@outlayr/money/ledger-view";
 import { P2P_QUOTE, P2P_RATE_TYPES } from "@outlayr/money/rates";
+import { limitQuotes } from "@outlayr/money/valuation";
 
 import type { LedgerBooks, RateRow } from "./ledger-books";
 
@@ -17,14 +17,18 @@ export const publicRateRow = (
     _id: `${row.quote}:${row.rateType}:${row.date}`,
 });
 
-export function quotedCurrencies(books: Pick<LedgerBooks, "accounts" | "appMeta">): readonly string[] {
-    const favourites = books.appMeta.find((row) => row.key === "favouriteCurrencies")?.value ?? null;
+export function quotedCurrencies(
+    books: Pick<LedgerBooks, "accounts" | "appMeta" | "budgetPlans" | "budgets" | "mainBudget">
+): readonly string[] {
     return [
         ...new Set(
             [
-                settingsOf(books.appMeta).currency,
-                ...parseFavourites(favourites),
-                ...books.accounts.filter((row) => row.deletedAt === null).map((row) => row.currency),
+                ...heldCurrencies(books),
+                // A plan stores no USD value, so one set before the main currency changed needs its own rate.
+                ...books.budgetPlans.flatMap((row) =>
+                    row.deletedAt === null && row.currency !== null ? [row.currency] : []
+                ),
+                ...limitQuotes([...books.budgets, ...books.mainBudget].filter((row) => row.deletedAt === null)),
             ].filter((code) => !isUsdValued(code))
         ),
     ];

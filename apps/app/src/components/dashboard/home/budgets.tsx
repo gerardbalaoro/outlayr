@@ -42,6 +42,7 @@ function BudgetRow({ category, index, standing }: { category: BudgetTarget; inde
     const name = categoryName(category);
     const dimmed = filters.categories.length > 0 && !filters.categories.includes(category.topId);
     const over = standing.overBudget;
+    const { ownLimit } = standing;
     const percent = Math.min(PERCENT, Math.round((standing.spent / Math.max(standing.effectiveLimit, 1)) * PERCENT));
     const near = isNear(standing.effectiveLimit, standing.spent, ledger.currency);
     const underColor = near ? "var(--color-app-warn)" : category.color;
@@ -63,10 +64,14 @@ function BudgetRow({ category, index, standing }: { category: BudgetTarget; inde
                 <span className="dash-figure text-app-label ms-auto text-end">
                     <span className="text-app-ink">{whole(standing.spent)}</span>
                     <span className="text-app-muted"> {copy.of} </span>
-                    <span className="text-app-muted">{whole(standing.effectiveLimit)}</span>
+                    <span className="text-app-muted">
+                        {ownLimit ? money(ownLimit.amount, ownLimit.currency) : whole(standing.effectiveLimit)}
+                    </span>
                 </span>
             </span>
-            <Meter className="mt-2" color={color} index={index} label={`${name} ${percent}%`} value={percent} />
+            {ownLimit ? null : (
+                <Meter className="mt-2" color={color} index={index} label={`${name} ${percent}%`} value={percent} />
+            )}
         </button>
     );
 }
@@ -109,7 +114,7 @@ export function Budgets({ setup }: { setup: SetupState | null }) {
     const { filters, ledger } = useDashboard();
     const { panel: copy } = useIntlayer("dashboard-home");
     const { whole } = useWholeMoney(ledger.currency);
-    const { left, limit, over, rows } = budgetRows(ledger, rangeBudgets(ledger, filters.range));
+    const { left, limit, over, priced, rows } = budgetRows(ledger, rangeBudgets(ledger, filters.range));
     if (rows.length === 0) {
         return <NoBudgets setup={setup} />;
     }
@@ -128,11 +133,13 @@ export function Budgets({ setup }: { setup: SetupState | null }) {
                 ))}
             </div>
             <div className="border-app-rule mt-5 flex flex-wrap items-center gap-x-2 gap-y-1 border-t pt-3">
-                <span className="dash-figure text-app-muted text-app-caption">
-                    <span>{left < 0 ? copy.budgetOverTotal : copy.budgetLeft}</span>{" "}
-                    <span className={left < 0 ? "text-app-spend" : "text-app-ink"}>{whole(Math.abs(left))}</span>{" "}
-                    <span>{copy.of}</span> <span>{whole(limit)}</span>
-                </span>
+                {priced ? (
+                    <span className="dash-figure text-app-muted text-app-caption">
+                        <span>{left < 0 ? copy.budgetOverTotal : copy.budgetLeft}</span>{" "}
+                        <span className={left < 0 ? "text-app-spend" : "text-app-ink"}>{whole(Math.abs(left))}</span>{" "}
+                        <span>{copy.of}</span> <span>{whole(limit)}</span>
+                    </span>
+                ) : null}
                 <Link className={cn(LINK, "ms-auto")} to="/budgets" viewTransition={viewTransition("push-left")}>
                     {copy.details}
                 </Link>

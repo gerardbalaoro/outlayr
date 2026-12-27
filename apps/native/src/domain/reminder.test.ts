@@ -126,6 +126,7 @@ describe("weekly recap", () => {
         days: [false, false, false, false, false, false, false],
         daysLogged: 0,
         entries: 0,
+        exact: true,
         movers: [],
         priorEntries: 0,
         priorSpent: 0,
@@ -160,6 +161,18 @@ describe("weekly recap", () => {
             id: "outlayr.weekly-recap.2026-10-12",
             title: "Your week: €100.00",
         });
+    });
+
+    it("names no total, leader or change when the week leaves an unconverted amount out", () => {
+        const notice = weekly({
+            entries: 3,
+            exact: false,
+            priorEntries: 2,
+            priorSpent: 120,
+            spent: 100,
+            topCategory: { amount: 80, name: "Groceries" },
+        });
+        expect([notice?.title, notice?.body]).toStrictEqual(["Your week is ready", "See how it went and what moved."]);
     });
 
     it("skips the comparison on a first week or an unchanged total", () => {

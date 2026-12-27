@@ -128,9 +128,12 @@ describe("everyDay", () => {
 describe("budgetRows", () => {
     const standing = (spent: number, effectiveLimit: number): CategoryBudget => ({
         effectiveLimit,
+        exact: true,
         from: "2026-10-01",
+        leftOut: [],
         limit: effectiveLimit,
         overBudget: spent > effectiveLimit,
+        ownLimit: null,
         period: "monthly",
         remaining: effectiveLimit - spent,
         runOut: null,
@@ -175,6 +178,25 @@ describe("budgetRows", () => {
         );
 
         expect({ left, limit }).toStrictEqual({ left: -50, limit: 150 });
+    });
+
+    it("never reads spending as over a limit no rate converts, and still counts the child of one", () => {
+        const unpriced = { ...standing(20, 0), overBudget: false, ownLimit: { amount: 900, currency: "VES" } };
+        const { left, limit } = budgetRows(
+            {
+                ...flat,
+                budgetTargets: new Map([
+                    ["food", target("food")],
+                    ["costco", target("costco", "food")],
+                ]),
+            },
+            new Map([
+                ["food", unpriced],
+                ["costco", standing(10, 50)],
+            ])
+        );
+
+        expect({ left, limit }).toStrictEqual({ left: 40, limit: 50 });
     });
 });
 

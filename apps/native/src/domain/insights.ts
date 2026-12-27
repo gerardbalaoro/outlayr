@@ -31,6 +31,8 @@ export interface InsightsContribution {
     date: Date;
     income: boolean;
     parentId: string | null;
+    /** No rate converts the entry, so `amount` is 0 and a total holding it is incomplete. */
+    unvalued?: boolean;
 }
 
 export interface CategoryMeta {
@@ -361,9 +363,18 @@ export interface InsightsWindowsAggregate {
     categories: CategoryBreakdownEntry[];
     income: number;
     priorCategories: CategoryBreakdownEntry[];
+    /** False for a direction the prior window leaves money out of, whose figures then read 0. */
+    priorExact: { income: boolean; spent: boolean };
     priorIncome: number;
     priorSpent: number;
     spent: number;
+}
+
+function addToBucket(buckets: readonly InsightsBucket[], at: number, value: number) {
+    const bucket = buckets.find((each) => at >= each.start.getTime() && at < each.end.getTime());
+    if (bucket) {
+        bucket.value += value;
+    }
 }
 
 /** `income` reads inflows; `spent` and `net` both read the outflow composition. */
@@ -388,10 +399,9 @@ export function aggregateInsightsWindows(
     const priorStart = priorBounds?.start ?? Number.POSITIVE_INFINITY;
     const priorEnd = priorBounds?.end ?? Number.NEGATIVE_INFINITY;
 
-    let income = 0;
-    let spent = 0;
-    let priorIncome = 0;
-    let priorSpent = 0;
+    const totals = { income: 0, spent: 0 };
+    const prior = { income: 0, spent: 0 };
+    const priorExact = { income: true, spent: true };
     const currentSums = new Map<string, number>();
     const priorSums = new Map<string, number>();
 
@@ -400,29 +410,15 @@ export function aggregateInsightsWindows(
         if (t > nowMs) {
             continue;
         }
+        const direction = row.income ? "income" : "spent";
         const inCurrent = start !== undefined && end !== undefined && t >= start && t < end;
         if (inCurrent) {
-            const value = measureValue(row.income, row.amount, measure);
-            if (value !== 0) {
-                for (const bucket of buckets) {
-                    if (t >= bucket.start.getTime() && t < bucket.end.getTime()) {
-                        bucket.value += value;
-                        break;
-                    }
-                }
-            }
-            if (row.income) {
-                income += row.amount;
-            } else {
-                spent += row.amount;
-            }
+            addToBucket(buckets, t, measureValue(row.income, row.amount, measure));
+            totals[direction] += row.amount;
         }
         if (t >= priorStart && t < priorEnd) {
-            if (row.income) {
-                priorIncome += row.amount;
-            } else {
-                priorSpent += row.amount;
-            }
+            prior[direction] += row.amount;
+            priorExact[direction] &&= !row.unvalued;
         }
         const topId = row.parentId ?? row.categoryId;
         if (topId == null) {
@@ -436,14 +432,20 @@ export function aggregateInsightsWindows(
         }
     }
 
+    // A comparison against a window that leaves money out would read as a rise, so there is nothing to compare with.
+    if (!priorExact[wantIncome ? "income" : "spent"]) {
+        priorSums.clear();
+    }
+
     return {
         buckets,
         categories: breakdownEntries(currentSums, categoriesById),
-        income,
+        income: totals.income,
         priorCategories: breakdownEntries(priorSums, categoriesById),
-        priorIncome,
-        priorSpent,
-        spent,
+        priorExact,
+        priorIncome: priorExact.income ? prior.income : 0,
+        priorSpent: priorExact.spent ? prior.spent : 0,
+        spent: totals.spent,
     };
 }
 

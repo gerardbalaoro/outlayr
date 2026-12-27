@@ -4,7 +4,7 @@ import { accentOf } from "./accent";
 import type { AccentColors } from "./accent";
 import { accountBalance, balanceCellValue, cellIsExact } from "./account-balance";
 import { accountsOverview } from "./account-overview";
-import { contributionsOf, spentForCategory, spentForMain } from "./budget-spent";
+import { contributionsOf, leavesMoneyOut, spentForCategory, spentForMain } from "./budget-spent";
 import type { ExpenseContribution } from "./budget-spent";
 import { budgetStanding } from "./budget-standing";
 import type { StoredBudget } from "./budget-standing";
@@ -13,6 +13,7 @@ import { decimalsFor } from "./currency";
 import { toCells } from "./currency-totals";
 import type { CurrencyCell, CurrencyEntry } from "./currency-totals";
 import { utcDateString } from "./dates";
+import { parseFavourites } from "./favourite-currencies";
 import { planStandings } from "./installment-books";
 import type { PlanBooks } from "./installment-books";
 import { homeBalances } from "./ledger-cells";
@@ -40,7 +41,7 @@ import { roundMoney } from "./round";
 import { allocationsFor, partsByEntry } from "./split";
 import type { StoredPart } from "./split";
 import { monthlySubscriptionCost } from "./subscription-cost";
-import { buildRateTable, isExact, valueDatedRowsIn } from "./valuation";
+import { borrowRates, buildRateTable, valueDatedRowsIn } from "./valuation";
 import type { RateTable } from "./valuation";
 
 interface Transaction extends EntrySource {
@@ -237,6 +238,33 @@ export const rateTableOf = lastBy((rows: Rates): RateTable => {
     return buildRateTable(official, p2p);
 });
 
+/** The currencies whose rates a ledger loads whatever its budgets and plans are written in. */
+export function heldCurrencies(books: {
+    accounts: readonly Pick<Account, "currency" | "deletedAt">[];
+    appMeta: readonly Setting[];
+}): readonly string[] {
+    const favourites = books.appMeta.find((row) => row.key === "favouriteCurrencies")?.value ?? null;
+    return [
+        ...new Set([
+            settingsOf(books.appMeta).currency,
+            ...parseFavourites(favourites),
+            ...live(books.accounts).map((row) => row.currency),
+        ]),
+    ];
+}
+
+/** The table to price budget limits with. */
+export function limitRatesOf(
+    books: Pick<LedgerRows, "accounts" | "appMeta" | "budgets" | "exchangeRates" | "mainBudget">
+): RateTable {
+    const held = new Set(heldCurrencies(books));
+    const written = [...books.budgets, ...books.mainBudget].flatMap((row) => row.currency ?? []);
+    return borrowRates(
+        rateTableOf(books.exchangeRates),
+        written.filter((code) => !held.has(code))
+    );
+}
+
 export function recentTransactions(
     {
         accounts,
@@ -302,6 +330,7 @@ export function spendingSummary(
     const categoryById = new Map(live(categories).map((row) => [row.localId, row]));
     const parts = partsByEntry(transactionSplits);
     const decimals = decimalsFor(currency);
+    let exact = true;
     let spent = 0;
     let income = 0;
     const byCategory = new Map<string, number>();
@@ -310,7 +339,11 @@ export function spendingSummary(
         if (row.date < window.start || row.date >= window.end) {
             continue;
         }
-        const value = values[index] ?? 0;
+        const value = values[index] ?? null;
+        if (value === null) {
+            exact = false;
+            continue;
+        }
         if (row.income) {
             income += value;
             continue;
@@ -328,6 +361,8 @@ export function spendingSummary(
     }
     return {
         currency,
+        /** False when an entry has no rate into `currency`, so the figures leave it out. */
+        exact,
         from: window.from,
         income: roundMoney(income, decimals),
         spent: roundMoney(spent, decimals),
@@ -625,7 +660,14 @@ const budgetContext = (
     const parts = partsByEntry(books.transactionSplits);
     const contributions: ExpenseContribution[] = expenses.flatMap((row, index) => {
         const date = wall(row.date, offsetAt(row.date));
-        const whole = { amount: values[index] ?? 0, categoryId: row.categoryId, date, id: row.localId };
+        const value = values[index] ?? null;
+        const whole = {
+            amount: value ?? 0,
+            categoryId: row.categoryId,
+            date,
+            id: row.localId,
+            unvalued: value === null,
+        };
         return contributionsOf(whole, allocationsFor(whole, parts.get(row.localId) ?? []), (categoryId) =>
             categoryId ? (categories.get(categoryId)?.parentId ?? null) : null
         );
@@ -640,6 +682,7 @@ const categoryBudgetStanding = (row: Budget, { categories, clock, contributions 
             row,
             row.rollover && categoryId !== null,
             (start, last) => (categoryId === null ? 0 : spentForCategory(contributions, categoryId, start, last)),
+            (start, last) => categoryId !== null && leavesMoneyOut(contributions, categoryId, start, last),
             clock
         ),
         category: categoryId ? (categories.get(categoryId)?.name ?? null) : null,
@@ -656,7 +699,13 @@ const categoryBudgetStanding = (row: Budget, { categories, clock, contributions 
 };
 
 const overallStanding = (main: MainBudget, { clock, contributions }: BudgetContext) =>
-    budgetStanding(main, main.rollover, (start, last) => spentForMain(contributions, start, last), clock);
+    budgetStanding(
+        main,
+        main.rollover,
+        (start, last) => spentForMain(contributions, start, last),
+        (start, last) => leavesMoneyOut(contributions, null, start, last),
+        clock
+    );
 
 const budgetsInOrder = (budgets: readonly Budget[]) =>
     live(budgets).sort((a, b) => (a.dateCreated ?? 0) - (b.dateCreated ?? 0));
@@ -808,8 +857,7 @@ function ledgerUpcoming(
         }
         // Valued at the coming charge: a renewal's saved date can predate every held rate.
         const [value] = valueDatedRowsIn([{ ...row, date: landsOn }], currency, rates);
-        const exact = isExact({ ...row, dateKey: utcDateString(landsOn.getTime()) }, currency, rates);
-        return placed(row, currency, exact ? (value ?? null) : null);
+        return placed(row, currency, value ?? null);
     };
     const ids = new Set(charges.map(({ row }) => row.localId));
     const feeOf = new Map(
@@ -978,7 +1026,7 @@ export function ledgerOverview(books: LedgerRows, now: number) {
     const { offsetAt } = clock;
     return {
         ...glanceOf(books, view),
-        budgets: budgetStatus(books, currency, rates, clock),
+        budgets: budgetStatus(books, currency, limitRatesOf(books), clock),
         log: buildLog({
             accounts: new Map(books.accounts.map((row) => [row.localId, row])),
             categories: new Map(live(books.categories).map((row) => [row.localId, row])),

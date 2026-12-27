@@ -61,6 +61,11 @@ export function linePace(
     return { even: (limit * elapsed) / days, projected, runOut };
 }
 
+/** How many amounts these budgets leave out: entries once each, and limits no rate converts. */
+export const leftOutOf = (standings: readonly CategoryBudget[], entries: readonly string[] = []) =>
+    new Set([...entries, ...standings.flatMap((standing) => standing.leftOut)]).size +
+    standings.filter((standing) => standing.ownLimit !== null).length;
+
 export interface BudgetLine {
     budget: Budget | MainBudget;
     /** The stored limit before carry-over. */
@@ -145,10 +150,20 @@ export interface BudgetsOverview {
 
 /** What the KPIs and the panel read: the overall limit when there is one, otherwise the category limits together. */
 export function headline(model: BudgetsOverview) {
-    const { overall, totals } = model;
-    return overall
-        ? { limit: overall.standing.effectiveLimit, spent: overall.standing.spent }
-        : { limit: totals.limits, spent: totals.spent };
+    const { lines, overall, totals } = model;
+    if (overall) {
+        const { effectiveLimit, overBudget, remaining, spent } = overall.standing;
+        return { left: remaining, limit: effectiveLimit, over: overBudget, spent };
+    }
+    // Limits no rate converts can't say the month is over them.
+    const known = lines.every((line) => line.standing.ownLimit === null);
+    const left = totals.limits - totals.spent;
+    return {
+        left: known ? left : Math.max(left, 0),
+        limit: totals.limits,
+        over: known && left < 0,
+        spent: totals.spent,
+    };
 }
 
 const liveBudgets = (ledger: Ledger) =>
@@ -228,7 +243,7 @@ function riskOf(line: BudgetLine, phase: Phase) {
     const limit = line.standing.effectiveLimit;
     const spent = phase === "current" ? (line.pace.projected ?? line.standing.spent) : line.standing.spent;
     if (limit <= 0) {
-        return spent > 0 ? Number.POSITIVE_INFINITY : 0;
+        return spent > 0 && line.standing.exact ? Number.POSITIVE_INFINITY : 0;
     }
     return spent / limit;
 }
@@ -503,7 +518,9 @@ function readOverview(ledger: Ledger, period: Period): BudgetsOverview {
 
 export interface BudgetWindowSpend {
     from: string;
-    /** The limit for that window, carry included; null when the category has none. */
+    /** The entries this window's figures leave out. */
+    leftOut: readonly string[];
+    /** The limit for that window, carry included; null when the category has none, or no rate converts it. */
     limit: number | null;
     phase: Phase;
     spent: number;
@@ -540,7 +557,8 @@ function windowsBack(
         const standing = standingAt(ledger, budget, categoryId, at);
         windows.unshift({
             from: standing.from,
-            limit: standing.effectiveLimit,
+            leftOut: standing.leftOut,
+            limit: standing.ownLimit ? null : standing.effectiveLimit,
             phase: phaseOf(ledger, standing.from, standing.to),
             spent: standing.spent,
             to: standing.to,
@@ -555,6 +573,9 @@ function monthsBack(ledger: Ledger, parts: readonly LedgerRow[], key: string) {
         const month = periodOf(shiftPeriodKey(key, index + 1 - HISTORY_WINDOWS), ledger.firstDayOfMonth);
         return {
             from: month.from,
+            leftOut: parts
+                .filter((row) => row.unvalued && row.day >= month.from && row.day <= lastDay(ledger, month))
+                .map((row) => row.id),
             limit: null,
             phase: phaseOf(ledger, month.from, month.to),
             spent: openSpend(ledger, parts, month.from, lastDay(ledger, month)),
@@ -723,7 +744,8 @@ export function allBudgetsHistory(ledger: Ledger, period: Period): readonly Budg
         const overview = budgetsOverview(ledger, month);
         return {
             from: month.from,
-            limit: overview.totals.limits,
+            leftOut: overview.lines.flatMap((line) => line.standing.leftOut),
+            limit: overview.lines.some((line) => line.standing.ownLimit !== null) ? null : overview.totals.limits,
             phase,
             spent: phase === "ahead" ? 0 : overview.totals.spent,
             to: month.to,
@@ -810,7 +832,14 @@ export function limitPreview(
         type: draft.type,
     };
     const history = windowsBack(ledger, stored, categoryId, ledger.now, LOOKBACK + 1);
-    const current = history.at(-1) ?? { from: ledger.today, limit: null, phase: "current", spent: 0, to: ledger.today };
+    const current = history.at(-1) ?? {
+        from: ledger.today,
+        leftOut: [],
+        limit: null,
+        phase: "current",
+        spent: 0,
+        to: ledger.today,
+    };
     const closed = history.filter((window) => window.phase === "closed").map((window) => window.spent);
     // As on a phone: a verdict over fewer windows, or ones with nothing spent, is a sample size.
     const sampled = closed.length >= 3 && closed.some((spent) => spent > 0);

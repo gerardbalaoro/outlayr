@@ -1,6 +1,6 @@
 import { isPayoffPlan } from "@outlayr/money/savings-goal";
 import { valuedByPart } from "@outlayr/money/split";
-import { limitIn } from "@outlayr/money/valuation";
+import { limitIn, limitQuotes } from "@outlayr/money/valuation";
 import {
     LOOKBACK_MONTHS,
     monthKey,
@@ -29,7 +29,7 @@ import { useUpcomingTransactions } from "./log-filtered";
 import { useSavingsGoals } from "./savings-goals";
 import { useParts } from "./splits";
 import { usePendingDeletes } from "./use-deferred-delete";
-import { useValuation } from "./use-valuation";
+import { useValuation, useValuationIn } from "./use-valuation";
 
 export interface PlanCategoryMeta {
     color: string | null;
@@ -53,6 +53,8 @@ export interface PlanGoalMeta {
 export interface YearPlan {
     categories: ReadonlyMap<string, PlanCategoryMeta>;
     currency: string;
+    /** False when a logged or scheduled row, or a skipped plan or budget limit, had no value. */
+    exact: boolean;
     goals: ReadonlyMap<string, PlanGoalMeta>;
     input: YearPlanInput;
     projection: YearProjection;
@@ -121,6 +123,13 @@ export function useYearPlan(db: Database, nowMs: number, year: number): YearPlan
             .from(budgets)
             .where(and(isNull(budgets.deletedAt), isNotNull(budgets.categoryId)))
     );
+    // A plan stores no USD value, so one set before the main currency changed needs its own rate.
+    const { rates: planRates } = useValuationIn(
+        db,
+        displayCurrency,
+        limitQuotes(planRows.map(({ currency }) => ({ amountUsd: null, currency })))
+    );
+    const { rates: limitRates } = useValuationIn(db, displayCurrency, limitQuotes(budgetRows));
     const { schedules } = useUpcomingTransactions(db, nowMs, false);
     const savings = useSavingsGoals(db, nowMs);
 
@@ -156,6 +165,7 @@ export function useYearPlan(db: Database, nowMs: number, year: number): YearPlan
     }
 
     const expandedLogged = valuedByPart(logged, parts, displayCurrency, rates);
+    let exact = !expandedLogged.some((row) => row.unvalued);
     const flows: PlanFlow[] = expandedLogged.map((row) => ({
         amount: row.amount,
         categoryId: topLevel(row.categoryId, row.income),
@@ -166,6 +176,9 @@ export function useYearPlan(db: Database, nowMs: number, year: number): YearPlan
     // From tomorrow: whatever lands today has been logged already, or will be by the sweep.
     const upcoming = occurrencesBetween(schedules, now, addDays(startOfDay(now), 1), yearEnd, zone);
     const expandedUpcoming = valuedByPart(upcoming, parts, displayCurrency, rates);
+    if (expandedUpcoming.some((row) => row.unvalued)) {
+        exact = false;
+    }
     const scheduled: PlanFlow[] = expandedUpcoming.map((row) => ({
         amount: row.amount,
         categoryId: topLevel(row.categoryId, row.income),
@@ -173,7 +186,7 @@ export function useYearPlan(db: Database, nowMs: number, year: number): YearPlan
         income: row.income,
     }));
 
-    const plans = new Map<string, Map<MonthKey, number>>();
+    const plans = new Map<string, Map<MonthKey, number | null>>();
     for (const row of planRows) {
         if (row.amount === null || !meta.has(row.categoryId)) {
             continue;
@@ -183,8 +196,11 @@ export function useYearPlan(db: Database, nowMs: number, year: number): YearPlan
             { amount: row.amount, amountUsd: null, currency: row.currency },
             opens,
             displayCurrency,
-            rates
+            planRates
         );
+        if (amount === null) {
+            exact = false;
+        }
         let months = plans.get(row.categoryId);
         if (!months) {
             months = new Map();
@@ -197,7 +213,12 @@ export function useYearPlan(db: Database, nowMs: number, year: number): YearPlan
     const opens = monthKeyWindow(currentKey, firstDayOfMonth, zone).start;
     for (const row of budgetRows) {
         if (row.categoryId !== null && meta.has(row.categoryId)) {
-            budgetsByCategory.set(row.categoryId, monthlyLimit(limitIn(row, opens, displayCurrency, rates), row.type));
+            const limit = limitIn(row, opens, displayCurrency, limitRates);
+            if (limit === null) {
+                exact = false;
+            } else {
+                budgetsByCategory.set(row.categoryId, monthlyLimit(limit, row.type));
+            }
         }
     }
 
@@ -225,5 +246,5 @@ export function useYearPlan(db: Database, nowMs: number, year: number): YearPlan
         zone,
     };
 
-    return { categories: meta, currency: displayCurrency, goals, input, projection: projectYear(input) };
+    return { categories: meta, currency: displayCurrency, exact, goals, input, projection: projectYear(input) };
 }

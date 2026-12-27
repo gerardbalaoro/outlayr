@@ -8,7 +8,7 @@ import type { BudgetWindow } from "@outlayr/money/budget-window";
 import { utcDateString } from "@outlayr/money/dates";
 import { allocationsFor } from "@outlayr/money/split";
 import type { PartsByEntry } from "@outlayr/money/split";
-import { sumValuedIn, valueDatedRowsIn } from "@outlayr/money/valuation";
+import { limitQuotes, sumValuedIn, valueDatedRowsIn } from "@outlayr/money/valuation";
 import type { DatedValuable, RateTable } from "@outlayr/money/valuation";
 import type { LedgerZone } from "@outlayr/money/zoned-calendar";
 import { DEVICE_ZONE } from "@outlayr/money/zoned-calendar";
@@ -27,7 +27,7 @@ import { translateNow } from "@/i18n/runtime";
 import { overBudgetMomentKey, useSeenOverBudgetMoments } from "@/lib/over-budget-moment";
 import { appRuntime } from "@/lib/runtime";
 
-import { useMeta } from "./app-meta";
+import { useGlobalCurrency, useMeta } from "./app-meta";
 import { expenseContributionQuery } from "./budget-spent";
 import { budgetsRepo, nextBudgetStart, trimmedBudgetName } from "./budgets-core";
 import { useCategoryMeta } from "./categories";
@@ -39,7 +39,7 @@ import { useDecoratedRows } from "./transactions";
 import type { TransactionWithCategory } from "./transactions";
 import { lentInTransfers, unsentInOutbox } from "./transactions-core";
 import { usePendingDeletes } from "./use-deferred-delete";
-import { useValuation } from "./use-valuation";
+import { useValuation, useValuationIn } from "./use-valuation";
 
 export { type BudgetSeverity, compareBudgetSeverity } from "@/domain/budget-severity";
 
@@ -104,6 +104,8 @@ export interface CategoryBudgetView {
     currency: string | null;
     customName: string | null;
     emoji: string | null;
+    /** False when a rate is missing: spending is left out, or the limit reads 0 because it could not convert. */
+    exact: boolean;
     icon: string | null;
     id: string;
     leftover: number;
@@ -112,6 +114,8 @@ export interface CategoryBudgetView {
     overBudget: boolean;
     rollover: boolean;
     spent: number;
+    /** The limit as saved, in `currency`, for showing when no rate converts it. */
+    storedLimit: number;
     type: number;
     window: BudgetWindow;
 }
@@ -122,6 +126,8 @@ export interface MainBudgetView {
     carry: number;
     currency: string | null;
     customName: string | null;
+    /** False when a rate is missing: spending is left out, or the limit reads 0 because it could not convert. */
+    exact: boolean;
     id: string;
     leftover: number;
     limit: number;
@@ -130,6 +136,8 @@ export interface MainBudgetView {
     periodsBack: number;
     rollover: boolean;
     spent: number;
+    /** The limit as saved, in `currency`, for showing when no rate converts it. */
+    storedLimit: number;
     type: number;
     window: BudgetWindow;
 }
@@ -153,7 +161,14 @@ export function expenseContributionsFrom(
 ): ExpenseContribution[] {
     const values = valueDatedRowsIn(rows, displayCurrency, rates);
     return rows.flatMap((row, index) => {
-        const whole = { amount: values[index] ?? 0, categoryId: row.categoryId, date: row.date, id: row.id };
+        const value = values[index] ?? null;
+        const whole = {
+            amount: value ?? 0,
+            categoryId: row.categoryId,
+            date: row.date,
+            id: row.id,
+            unvalued: value === null,
+        };
         return contributionsOf(whole, allocationsFor(whole, parts.get(row.id) ?? []), (categoryId) =>
             categoryId ? (categoryMeta.get(categoryId)?.parentId ?? null) : null
         );
@@ -199,6 +214,7 @@ function categoryBudgetView(
         id: row.id,
         name: trimmedBudgetName(row.name) ?? meta?.name ?? "Budget",
         rollover: row.rollover,
+        storedLimit: row.amount,
         type: row.type,
     };
 }
@@ -215,7 +231,7 @@ export function useMainBudget(
         db.select().from(mainBudget).where(isNull(mainBudget.deletedAt)).limit(1)
     );
     const row = data[0] ?? null;
-    const { displayCurrency, rates } = useValuation(db);
+    const { displayCurrency, rates } = useValuationIn(db, useGlobalCurrency(db), limitQuotes(data));
 
     const zone = useLedgerZone(db);
     const healsDrift = useHealsDrift(db, zone);
@@ -236,6 +252,7 @@ export function useMainBudget(
         name: trimmedBudgetName(row.name) ?? translateNow("budgets.scope.everything"),
         periodsBack: periodsBackTo(current.start, row.type, earliestDate(contributions), zone),
         rollover: row.rollover,
+        storedLimit: row.amount,
         type: row.type,
     };
 }
@@ -297,7 +314,7 @@ export function usePerCategoryBudgets(
             .orderBy(asc(budgets.dateCreated))
     );
     const categoryMeta = useCategoryMeta(db);
-    const { displayCurrency, rates } = useValuation(db);
+    const { displayCurrency, rates } = useValuationIn(db, useGlobalCurrency(db), limitQuotes(rows));
 
     const zone = useLedgerZone(db);
     const healsDrift = useHealsDrift(db, zone);
@@ -387,7 +404,7 @@ export function useCategoryBudget(db: Database, id: string, nowMs: number, perio
     );
     const row = data[0] ?? null;
     const categoryMeta = useCategoryMeta(db);
-    const { displayCurrency, rates } = useValuation(db);
+    const { displayCurrency, rates } = useValuationIn(db, useGlobalCurrency(db), limitQuotes(data));
 
     const zone = useLedgerZone(db);
     const healsDrift = useHealsDrift(db, zone);

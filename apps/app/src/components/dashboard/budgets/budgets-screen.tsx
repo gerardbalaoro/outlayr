@@ -6,6 +6,7 @@ import { useIntlayer } from "react-intlayer";
 
 import { useAccountFlows } from "@/components/dashboard/accounts/flows";
 import { useCategoryName, useDateFormat, useWholeMoney } from "@/components/dashboard/home/format";
+import { LeftOutNote } from "@/components/dashboard/left-out-note";
 import { useDashboard } from "@/components/dashboard/shell/dashboard";
 import { PageBar } from "@/components/dashboard/shell/page-bar";
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,7 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { daysBetween } from "@/lib/ledger";
+import { useDisplayFormat } from "@/lib/ledger-settings";
 import { viewTransition } from "@/lib/motion";
 import { reflow } from "@/lib/reflow";
 
@@ -40,7 +42,7 @@ import { DetailPage, useChanged } from "./budget-detail";
 import { BudgetFlowsProvider } from "./budget-flows";
 import { cadenceOf } from "./cadence";
 import { useBudgetFlows } from "./flow-context";
-import { budgetsOverview, headline, liveMainBudget, statusFor } from "./model";
+import { budgetsOverview, headline, leftOutOf, liveMainBudget, statusFor } from "./model";
 import type { BudgetLine, BudgetsOverview, OpenLine } from "./model";
 import { BUDGET_TABS, OPEN_PREFIX, OVERALL, tabOf } from "./search";
 import type { BudgetTab, BudgetsSearch, SetBudgetsSearch } from "./search";
@@ -146,9 +148,7 @@ function Hero({ model }: { model: BudgetsOverview }) {
     const { whole } = useWholeMoney(ledger.currency);
     const { pace, phase, period } = model;
     const window = pace?.window ?? period;
-    const { limit, spent } = headline(model);
-    const left = limit - spent;
-    const over = left < 0;
+    const { left, limit, over, spent } = headline(model);
     let label: ReactNode = copy.month.leftToSpend;
     let value = money(left);
     let tone = "";
@@ -270,6 +270,9 @@ function usedShareOf(limit: number, spent: number) {
 function useLineText(line: BudgetLine, model: BudgetsOverview) {
     const copy = useIntlayer("dashboard-budgets");
     const money = useMoney();
+    const { money: moneyIn } = useDisplayFormat();
+    const { ownLimit } = line.standing;
+    const limitText = ownLimit ? moneyIn(ownLimit.amount, ownLimit.currency) : money(line.effective);
     const categoryName = useCategoryName();
     const name =
         line.customName ??
@@ -287,7 +290,7 @@ function useLineText(line: BudgetLine, model: BudgetsOverview) {
                 ? copy.month.projectedCarry({ cadence: cadence.value, amount }).value
                 : copy.month.carried({ cadence: cadence.value, amount }).value;
     }
-    return { copy, money, name, note };
+    return { copy, limitText, money, name, note };
 }
 
 function LineRow({
@@ -301,7 +304,7 @@ function LineRow({
     model: BudgetsOverview;
     todayShare: number | null;
 }) {
-    const { money, name, note } = useLineText(line, model);
+    const { limitText, money, name, note } = useLineText(line, model);
     const left = line.standing.remaining;
     const current = model.phase === "current";
     return (
@@ -338,7 +341,7 @@ function LineRow({
                 {money(line.standing.spent)}
             </TableCell>
             <TableCell align="end" className="dash-figure px-2 align-middle whitespace-nowrap">
-                {money(line.effective)}
+                {limitText}
             </TableCell>
             <TableCell
                 align="end"
@@ -380,7 +383,7 @@ function CompactLine({
     model: BudgetsOverview;
     todayShare: number | null;
 }) {
-    const { copy, money, name } = useLineText(line, model);
+    const { copy, limitText, money, name } = useLineText(line, model);
     const left = line.standing.remaining;
     const current = model.phase === "current";
     return (
@@ -410,7 +413,7 @@ function CompactLine({
             </div>
             <div className="mt-1 flex items-start justify-between gap-3">
                 <p className="dash-figure text-app-body min-w-0 whitespace-nowrap">
-                    {money(line.standing.spent)} / {money(line.effective)}
+                    {money(line.standing.spent)} / {limitText}
                 </p>
                 <p className="text-app-label shrink-0 text-end">
                     <StatusText
@@ -472,11 +475,10 @@ function AllRow({ index, model, todayShare }: { index: number; model: BudgetsOve
     const copy = useIntlayer("dashboard-budgets");
     const { ledger } = useDashboard();
     const money = useMoney();
-    const { limit, spent } = headline(model);
-    const left = limit - spent;
+    const { left, limit, over, spent } = headline(model);
     const current = model.phase === "current";
     const { pace } = model;
-    const status = statusFor(model.phase, limit, spent, ledger.currency);
+    const status = statusFor(model.phase, limit, spent, ledger.currency, over);
     return (
         <TableRow className="app-rise-in group relative h-14 border-b" data-flow="wide:all" style={stagger(index)}>
             <TableCell className="ps-2.5 pe-2 align-middle">
@@ -558,11 +560,10 @@ function CompactAll({
     const copy = useIntlayer("dashboard-budgets");
     const { ledger } = useDashboard();
     const money = useMoney();
-    const { limit, spent } = headline(model);
-    const left = limit - spent;
+    const { left, limit, over, spent } = headline(model);
     const current = model.phase === "current";
     const { pace } = model;
-    const status = statusFor(model.phase, limit, spent, ledger.currency);
+    const status = statusFor(model.phase, limit, spent, ledger.currency, over);
     return (
         <li className="app-rise-in border-app-rule relative border-b py-3" data-flow="phone:all" style={stagger(index)}>
             <div className="flex items-start justify-between gap-3">
@@ -1046,6 +1047,13 @@ export function BudgetsBody({ search, setSearch }: { search: BudgetsSearch; setS
     const { period } = useBudgetMonth();
     const model = budgetsOverview(ledger, period);
     const hasBudgets = model.lines.length > 0 || model.overall !== null;
+    const budgeted = model.overall ? [model.overall, ...model.lines] : model.lines;
+    const leftOut = leftOutOf(
+        budgeted.map((line) => line.standing),
+        ledger.rows
+            .filter((row) => !row.income && row.unvalued && row.day >= period.from && row.day <= period.to)
+            .map((row) => row.id)
+    );
     const tab = tabOf(search);
     const overLines = model.lines.filter((line) => line.status === "over");
     if (model.overall?.status === "over") {
@@ -1138,6 +1146,7 @@ export function BudgetsBody({ search, setSearch }: { search: BudgetsSearch; setS
                         <PlanButton />
                     </div>
                 </div>
+                <LeftOutNote count={leftOut} />
                 <div className="flex flex-1 flex-col">{content}</div>
             </div>
         </main>
