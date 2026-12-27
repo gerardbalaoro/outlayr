@@ -27,7 +27,7 @@ import {
     verifiedImageKey,
     writeRates,
 } from "./lib/mcpManagement";
-import { isoTimestamp, resolveEntryInstant } from "./lib/mcpTimestamp";
+import { isoTimestamp, parseTimestamp, resolveEntryInstant } from "./lib/mcpTimestamp";
 import { MAX_AMOUNT } from "./lib/sanitizeLimits";
 import { seqCounter } from "./lib/syncGuards";
 import { fold, keyedLocalId, MCP_DEVICE_ID } from "./mcpEntries";
@@ -368,7 +368,6 @@ export const logTransfer = FunctionImpl.make(spec, "logTransfer", (args) =>
         }
         const now = yield* Clock.currentTimeMillis;
         const offsetAt = yield* zoneOffset(userId, now);
-        const date = yield* resolveEntryInstant(args, now, offsetAt);
         const note = args.note?.trim() ?? "";
         const localId = args.idempotencyKey
             ? yield* keyedLocalId(userId, args.idempotencyKey)
@@ -389,11 +388,15 @@ export const logTransfer = FunctionImpl.make(spec, "logTransfer", (args) =>
             if (logged.deletedAt !== null) {
                 return yield* managementError("The transfer saved with this idempotency key was deleted.");
             }
-            if (!transferMatches(logged, values) || (args.timestamp !== undefined && date !== logged.date)) {
+            if (
+                !transferMatches(logged, values) ||
+                (args.timestamp !== undefined && parseTimestamp(args.timestamp) !== logged.date)
+            ) {
                 return yield* managementError("This idempotencyKey was already used for a different transfer.");
             }
             return { ...transferView(logged, offsetAt), from: from.name, to: to.name };
         }
+        const date = yield* resolveEntryInstant(args, now, offsetAt);
         const lookup = yield* writeRates();
         const input = {
             date: DateTime.toDate(DateTime.makeUnsafe(date)),
