@@ -10,13 +10,14 @@ import { Button } from "panelui-web/button";
 import { Frame } from "panelui-web/frame";
 import { Input } from "panelui-web/input";
 import { Kpi } from "panelui-web/kpi";
-import { Tabs } from "panelui-web/tabs";
 import { useState } from "react";
 import type { ReactNode } from "react";
 import { useIntlayer, useLocale } from "react-intlayer";
 
 import { useDashboard } from "@/components/dashboard/shell/dashboard";
 import { PageBar } from "@/components/dashboard/shell/page-bar";
+import { flowMotion } from "@/components/ui/flow-motion";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useNumberLocale } from "@/lib/exchange-locale";
 import { useDisplayFormat } from "@/lib/ledger-settings";
 import { wholePercentFormat } from "@/lib/percent-format";
@@ -138,20 +139,24 @@ function RuleTabs({
             className="min-w-0 max-sm:w-full"
             onValueChange={(value) => setSearch({ tab: value === "all" ? null : String(value) })}
             value={tab}
-            variant="segmented"
         >
-            <Tabs.List aria-label={copy.title.value} className="max-sm:w-full">
+            <TabsList
+                aria-label={copy.title.value}
+                className="bg-app-rail gap-0.5 group-data-horizontal/tabs:h-auto max-sm:w-full"
+            >
                 {RULE_TABS.map((each) => (
-                    <Tabs.Trigger
-                        className="max-sm:h-auto max-sm:min-w-0 max-sm:flex-auto max-sm:px-1 max-sm:py-1 max-sm:wrap-anywhere max-sm:whitespace-normal"
+                    <TabsTrigger
+                        className="text-app-label h-7 flex-none px-2.5 max-sm:h-auto max-sm:min-w-0 max-sm:flex-auto max-sm:px-1 max-sm:py-1 max-sm:wrap-anywhere max-sm:whitespace-normal"
                         key={each}
                         value={each}
                     >
                         {copy.tabs[each]}
-                        <Tabs.Badge className="dash-figure max-sm:sr-only">{counts[each]}</Tabs.Badge>
-                    </Tabs.Trigger>
+                        <span className="dash-figure text-app-caption text-app-muted max-sm:sr-only">
+                            {counts[each]}
+                        </span>
+                    </TabsTrigger>
                 ))}
-            </Tabs.List>
+            </TabsList>
         </Tabs>
     );
 }
@@ -435,7 +440,7 @@ export function RulesScreen({ data, search, setSearch, writes }: ScreenProps) {
                             ) : null}
                         </div>
                     )}
-                    <div className="flex min-w-0 flex-col" data-motion="dissolve" key={tab}>
+                    <div className="flex min-w-0 flex-col" data-motion="dissolve" key={tab} ref={flowMotion}>
                         {fresh ? (
                             <RuleEmpty
                                 action={

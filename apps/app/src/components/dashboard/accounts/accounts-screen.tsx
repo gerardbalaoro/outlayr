@@ -30,6 +30,7 @@ import {
     DropdownMenuSeparator,
     DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { SwapText } from "@/components/ui/swap-text";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { RECENT_DAYS } from "@/lib/account-view";
 import { archivedAccount } from "@/lib/account-writes";
@@ -37,6 +38,8 @@ import { currencyOptionsFor } from "@/lib/currency-pick";
 import { useNumberLocale } from "@/lib/exchange-locale";
 import { addDays } from "@/lib/ledger";
 import { viewTransition } from "@/lib/motion";
+import { reflow } from "@/lib/reflow";
+import { selectionRef } from "@/lib/selection";
 import { cn } from "@/lib/utils";
 import { useViewport } from "@/lib/viewport";
 
@@ -449,10 +452,9 @@ function Freshness({ phone = false, row }: { phone?: boolean; row: AccountRow })
     const date = useDateFormat();
     const { check, never, text } = checkTextOf(row.checkedAt, ledger, date, copy);
     return (
-        <span
-            className="inline-flex min-w-0 items-center gap-1.5"
-            data-motion="dissolve"
-            key={`${check ? "stale" : "fresh"}-${text}`}
+        <SwapText
+            className="[&>span]:inline-flex [&>span]:items-center [&>span]:gap-1.5"
+            swapKey={`${check ? "stale" : "fresh"}-${text}`}
         >
             <span
                 className={cn(
@@ -467,8 +469,8 @@ function Freshness({ phone = false, row }: { phone?: boolean; row: AccountRow })
             {check ? (
                 <button
                     className={cn(
-                        "text-app-tint text-app-label h-app-control-sm rounded-app-xs hover:bg-app-hover relative z-10 inline-flex flex-none cursor-pointer items-center border-0 bg-transparent px-1.5 py-0 font-[550] focus-visible:outline-offset-1",
-                        phone && "min-h-11"
+                        "text-app-tint text-app-label h-app-control-sm rounded-app-xs hover:bg-app-hover relative z-10 -my-1 inline-flex flex-none cursor-pointer items-center border-0 bg-transparent px-1.5 py-0 font-[550] focus-visible:outline-offset-1",
+                        phone && "-my-3 min-h-11"
                     )}
                     onClick={(event) => {
                         event.preventDefault();
@@ -480,7 +482,7 @@ function Freshness({ phone = false, row }: { phone?: boolean; row: AccountRow })
                     {detail.check}
                 </button>
             ) : null}
-        </span>
+        </SwapText>
     );
 }
 
@@ -502,7 +504,7 @@ function AccountRowView({
     let converted: ReactNode = null;
     if (!book.isMain) {
         converted = book.priced ? (
-            <AccountMoney amount={row.value} currency={ledger.currency} />
+            <AccountMoney align="end" amount={row.value} currency={ledger.currency} />
         ) : (
             <span>{copy.noRate}</span>
         );
@@ -510,7 +512,7 @@ function AccountRowView({
     const amount = (
         <>
             <span className={cn(card && "text-app-spend")}>
-                <AccountMoney amount={row.balance} currency={row.currency} />
+                <AccountMoney align="end" amount={row.balance} currency={row.currency} />
             </span>
             {converted === null ? null : (
                 <small className="text-muted-foreground text-app-caption block font-normal tracking-normal">
@@ -523,9 +525,10 @@ function AccountRowView({
         return (
             <div
                 className={cn(
-                    "hover:rounded-app-sm hover:bg-app-hover has-[a:focus-visible]:rounded-app-sm has-[a:focus-visible]:outline-app-tint relative grid min-h-14 grid-cols-[minmax(0,1fr)_minmax(0,9rem)_minmax(10rem,auto)] items-center gap-x-6 border-b hover:-mx-[9px] hover:px-[9px] has-[a:focus-visible]:outline-2 has-[a:focus-visible]:-outline-offset-2",
+                    "before:rounded-app-sm hover:before:bg-app-hover has-[a:focus-visible]:rounded-app-sm has-[a:focus-visible]:outline-app-tint relative isolate grid min-h-14 grid-cols-[minmax(0,1fr)_minmax(0,9rem)_minmax(10rem,auto)] items-center gap-x-6 border-b before:absolute before:-inset-x-[9px] before:inset-y-0 before:-z-1 has-[a:focus-visible]:outline-2 has-[a:focus-visible]:-outline-offset-2",
                     classes.row
                 )}
+                data-flow={row.id}
             >
                 <div className="flex min-w-0 items-center gap-2.5">
                     <span className="grid w-6.5 flex-none place-items-center">
@@ -558,10 +561,11 @@ function AccountRowView({
     return (
         <div
             className={cn(
-                "hover:rounded-app-sm hover:bg-app-hover has-[a:focus-visible]:rounded-app-sm has-[a:focus-visible]:outline-app-tint relative flex items-center gap-2.5 border-b hover:-mx-[9px] hover:px-[9px] has-[a:focus-visible]:outline-2 has-[a:focus-visible]:-outline-offset-2",
+                "before:rounded-app-sm hover:before:bg-app-hover has-[a:focus-visible]:rounded-app-sm has-[a:focus-visible]:outline-app-tint relative isolate flex items-center gap-2.5 border-b before:absolute before:-inset-x-[9px] before:inset-y-0 before:-z-1 has-[a:focus-visible]:outline-2 has-[a:focus-visible]:-outline-offset-2",
                 classes.row,
                 phone && "min-h-16"
             )}
+            data-flow={row.id}
         >
             <span className="grid w-6.5 flex-none place-items-center">
                 <AccountTile account={row.look} size="lg" />
@@ -634,7 +638,7 @@ function BookView({
     // The page's own figures are in the main currency, so only a lone main book repeats them.
     const inFigures = single && book.isMain;
     return (
-        <article className={cn("app-rise-in min-w-0", classes.book, phone && "mb-6")}>
+        <article className={cn("app-rise-in min-w-0", classes.book, phone && "mb-6")} data-flow={`book:${book.code}`}>
             {single ? null : (
                 <header className="text-app-title col-start-1 row-start-1 flex min-w-0 items-center justify-between gap-3 font-semibold tracking-tight">
                     <span className={cn("min-w-0 truncate", classes.name)} title={name}>
@@ -660,7 +664,7 @@ function BookView({
                         </strong>
                         {!book.isMain && book.priced ? (
                             <span className="max-w-full min-w-0 overflow-x-auto overflow-y-hidden font-mono whitespace-nowrap tabular-nums">
-                                <AccountMoney amount={book.value} currency={ledger.currency} />
+                                <AccountMoney align="end" amount={book.value} currency={ledger.currency} />
                             </span>
                         ) : null}
                     </div>
@@ -678,7 +682,7 @@ function BookView({
                 {book.cards.length > 0 ? (
                     <>
                         {book.assets.length > 0 ? (
-                            <section className={classes.section}>
+                            <section className={classes.section} data-flow={`assets:${book.code}`}>
                                 <div
                                     className={cn(
                                         "text-app-label flex items-center justify-between gap-2.5 border-b font-[550]",
@@ -688,7 +692,7 @@ function BookView({
                                     <span>{kpi.inAccounts}</span>
                                     {inFigures ? null : (
                                         <span className="font-mono font-medium tabular-nums">
-                                            <AccountMoney amount={assetSum} currency={book.code} />
+                                            <AccountMoney align="end" amount={assetSum} currency={book.code} />
                                         </span>
                                     )}
                                 </div>
@@ -705,7 +709,7 @@ function BookView({
                                 </div>
                             </section>
                         ) : null}
-                        <section className={classes.section}>
+                        <section className={classes.section} data-flow={`cards:${book.code}`}>
                             <div
                                 className={cn(
                                     "text-app-label flex items-center justify-between gap-2.5 border-b font-[550]",
@@ -715,7 +719,7 @@ function BookView({
                                 <span>{list.cards}</span>
                                 {inFigures ? null : (
                                     <span className="text-app-spend font-mono font-medium tabular-nums">
-                                        <AccountMoney amount={cardSum} currency={book.code} />
+                                        <AccountMoney align="end" amount={cardSum} currency={book.code} />
                                     </span>
                                 )}
                             </div>
@@ -831,11 +835,14 @@ function ArchivedList({ phone, rows }: { phone: boolean; rows: readonly Archived
                 <span className="text-muted-foreground text-app-label font-mono font-normal">{ledger.currency}</span>
             </div>
             {rows.length === 0 ? (
-                <p className="text-muted-foreground text-app-label py-6">{copy.noArchived}</p>
+                <p className="text-muted-foreground text-app-label py-6" data-flow="none">
+                    {copy.noArchived}
+                </p>
             ) : (
                 rows.map((row) => (
                     <div
                         className="hover:bg-app-hover flex min-h-18 items-center gap-6 border-b max-sm:min-h-16 max-sm:gap-3"
+                        data-flow={row.id}
                         key={row.id}
                     >
                         <Link
@@ -860,7 +867,7 @@ function ArchivedList({ phone, rows }: { phone: boolean; rows: readonly Archived
                                 </span>
                             </div>
                             <span className="text-muted-foreground text-app-label ms-auto shrink-0 font-mono font-medium whitespace-nowrap tabular-nums">
-                                <AccountMoney amount={row.balance} currency={row.currency} />
+                                <AccountMoney align="end" amount={row.balance} currency={row.currency} />
                             </span>
                             <span className="sr-only">{flows.seeTransactions}</span>
                             <Glyph className="text-app-muted shrink-0" icon={ArrowRight01Icon} size={16} />
@@ -910,7 +917,7 @@ function PhoneBooks({
         return (
             <button
                 aria-selected={book.code === selected.code}
-                className="text-muted-foreground text-app-label aria-selected:text-app-ink rounded-app-xs aria-selected:after:bg-app-tint relative inline-flex h-11 min-w-0 flex-1 basis-0 cursor-pointer items-center justify-center gap-1.5 border-0 bg-transparent px-1 font-mono whitespace-nowrap focus-visible:outline-offset-2 aria-selected:after:absolute aria-selected:after:inset-x-1 aria-selected:after:bottom-0 aria-selected:after:h-0.5 aria-selected:after:content-['']"
+                className="text-muted-foreground text-app-label aria-selected:text-app-ink rounded-app-xs aria-selected:after:bg-app-tint relative inline-flex h-11 min-w-0 flex-1 basis-0 cursor-pointer items-center justify-center gap-1.5 border-0 bg-transparent px-1 font-mono whitespace-nowrap group-data-measured/books:after:hidden focus-visible:outline-offset-2 aria-selected:after:absolute aria-selected:after:inset-x-0 aria-selected:after:bottom-0 aria-selected:after:h-0.5 aria-selected:after:content-['']"
                 key={book.code}
                 onClick={() => setPicked(book.code)}
                 onKeyDown={(event) => {
@@ -942,10 +949,16 @@ function PhoneBooks({
         <>
             <div
                 aria-label={list.byCurrency.value}
-                className="-mt-3 mb-4.5 flex min-h-11 items-center gap-2 border-b"
+                className="group/books relative -mt-3 mb-4.5 flex min-h-11 items-center gap-2 border-b"
+                ref={selectionRef}
                 role="tablist"
             >
                 {visible.map(tab)}
+                <span
+                    aria-hidden="true"
+                    className="bg-app-tint pointer-events-none absolute top-0 left-0 h-0.5"
+                    data-underline=""
+                />
                 {rest.length > 0 ? (
                     <DropdownMenu>
                         <DropdownMenuTrigger
@@ -1067,7 +1080,7 @@ function TabsRow({
     const { list } = useIntlayer("dashboard-accounts");
     const copy = useIntlayer("dashboard-accounts").books;
     return (
-        <div className="mb-5.5 flex min-h-11 items-center justify-between gap-3 border-b">
+        <div className="mb-5.5 flex min-h-11 items-center justify-between gap-3 border-b" data-flow="tabs">
             <Tabs
                 className="gap-0"
                 onValueChange={(value) => {
@@ -1081,7 +1094,6 @@ function TabsRow({
                     aria-label={list.title.value}
                     className="gap-5 bg-transparent p-0 group-data-horizontal/tabs:h-11"
                     indicatorClassName="bg-app-tint"
-                    underline="flush"
                     variant="line"
                 >
                     <TabsTrigger className={TAB_TRIGGER} value="open">
@@ -1094,7 +1106,7 @@ function TabsRow({
                     </TabsTrigger>
                 </TabsList>
             </Tabs>
-            {tab === "open" && booksCount > 0 ? <SortMenu onSort={onSort} sort={sort} /> : null}
+            <SortMenu hidden={tab !== "open" || booksCount === 0} onSort={onSort} sort={sort} />
         </div>
     );
 }
@@ -1103,7 +1115,7 @@ export function EmptyAccounts() {
     const { empty } = useIntlayer("dashboard-accounts");
     const phone = useViewport({ below: 40 });
     return (
-        <div className="flex min-w-0 flex-1 flex-col items-center gap-3 px-4 pt-32 pb-16 text-center">
+        <div className="flex min-w-0 flex-1 flex-col items-center gap-3 px-4 pt-32 pb-16 text-center" data-flow="empty">
             <h2 className="text-app-title font-semibold">{empty.title}</h2>
             <p className="text-muted-foreground text-app-body">{empty.line}</p>
             <div className="mt-2">
@@ -1232,7 +1244,7 @@ export function AccountsScreen({
     };
     return (
         <main className="app-page-in min-h-dvh min-w-0 px-4 pb-6 sm:px-6">
-            <div className="@container flex min-h-dvh min-w-0 flex-1 flex-col">
+            <div className="@container flex min-h-dvh min-w-0 flex-1 flex-col" ref={reflow}>
                 <div className="border-b">
                     <PageBar title={list.title}>{pageActions}</PageBar>
                 </div>
@@ -1264,7 +1276,7 @@ export function AccountsScreen({
                             sort={sort}
                             tab={tab}
                         />
-                        <div data-motion={swapped ? "dissolve" : undefined} key={tab}>
+                        <div data-flow="body" data-motion={swapped ? "dissolve" : undefined} key={tab}>
                             {booksOrArchive()}
                         </div>
                     </>

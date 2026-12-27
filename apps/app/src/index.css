@@ -22,13 +22,11 @@
 @source "../node_modules/panelui-web/dist/components/kpi/index.js";
 @source "../node_modules/panelui-web/dist/components/label/index.js";
 @source "../node_modules/panelui-web/dist/components/menu/index.js";
-@source "../node_modules/panelui-web/dist/components/rolling-number/index.js";
 @source "../node_modules/panelui-web/dist/components/sankey-chart/index.js";
 @source "../node_modules/panelui-web/dist/components/scroll-area/index.js";
 @source "../node_modules/panelui-web/dist/components/select/index.js";
 @source "../node_modules/panelui-web/dist/components/sheet/index.js";
 @source "../node_modules/panelui-web/dist/components/table/index.js";
-@source "../node_modules/panelui-web/dist/components/tabs/index.js";
 /* A group-has rule makes Chrome restyle the whole page on any DOM change, 20ms a frame while a toast types its
    title. The app renders none of these parts, and TextField drops its help line itself when an error shows. */
 @source not inline("group-data-[variant=banner]/alert:group-has-[[data-slot=alert-description]]/alert:flex-none");
@@ -142,6 +140,7 @@
     --color-warning: var(--color-app-warning-fill);
     --color-app-count: color-mix(in oklab, var(--color-app-tint) 18%, var(--color-app-bg));
     --color-app-on-count: color-mix(in oklab, var(--color-app-tint), var(--color-app-ink) 35%);
+    --color-app-on-selected: color-mix(in oklab, var(--color-app-tint), var(--color-app-ink) 20%);
     --color-app-highlight: color-mix(in oklab, var(--color-app-ink) 6%, transparent);
     --color-app-highlight-spend: color-mix(in oklab, var(--color-app-spend) 9%, transparent);
     --color-app-danger: oklch(0.56 0.218 21);
@@ -160,6 +159,9 @@
 /* Over-limit and negative amounts: crimson at hue 21 so they never read as the vermilion tint. */
 :root {
     --app-danger-text: oklch(0.5 0.19 21);
+    /* Sticky bars already stop at the padding the page keeps for the phone tabs, so that part is taken off here.
+       With the keyboard up the tabs are gone and the padding is not, and this turns negative. */
+    --app-dock-floor: calc(max(env(safe-area-inset-bottom, 0px), var(--app-bottom-bar, 0px)) - var(--phone-tabs, 0px));
 }
 
 :root[data-theme="dark"] {
@@ -343,37 +345,6 @@ html:has(.app-sheet-phone[data-swipe-direction="down"]) body::after {
     background-color: var(--color-app-selected);
     color: var(--color-app-tint);
     border-color: color-mix(in srgb, var(--color-app-tint) 35%, var(--color-app-bg));
-}
-
-.app-shell [data-slot="tabs"][data-variant="segmented"] > [data-slot="tabs-list"] {
-    background-color: var(--color-app-rail);
-    padding: 3px;
-    border-radius: var(--radius-app-sm);
-}
-
-.app-shell [data-slot="tabs"][data-variant="segmented"] > [data-slot="tabs-list"] > [data-slot="tabs-trigger"] {
-    height: 28px;
-    padding-inline: 11px;
-    font-size: var(--text-app-label);
-}
-
-.app-shell [data-slot="tabs"][data-variant="segmented"] > [data-slot="tabs-list"] > [data-slot="tabs-indicator"] {
-    border-radius: var(--radius-app-xs);
-    background-color: var(--color-app-group);
-    box-shadow: var(--shadow-app-segment);
-    transition-duration: var(--duration-app-dissolve);
-    transition-timing-function: var(--ease-app-dissolve);
-}
-
-.app-shell [data-slot="tabs"][data-variant="underline"] > [data-slot="tabs-list"] > [data-slot="tabs-indicator"] {
-    background-color: var(--color-app-tint);
-}
-
-.app-shell
-    [data-slot="tabs"][data-variant="underline"]
-    > [data-slot="tabs-list"]
-    > [data-slot="tabs-trigger"][data-active] {
-    color: var(--color-app-tint);
 }
 
 .app-shell :is([data-slot="input-group"], [data-slot="input"]:not([data-slot="input-group"] *)) {
@@ -739,6 +710,18 @@ html:has(.app-sheet-phone[data-swipe-direction="down"]) body::after {
     }
 }
 
+@keyframes app-fill-in {
+    from {
+        scale: 0 1;
+    }
+}
+
+@keyframes app-fill-out {
+    from {
+        scale: 1 1;
+    }
+}
+
 @keyframes app-rise-down-in {
     from {
         opacity: 0;
@@ -825,6 +808,15 @@ html:has(.app-sheet-phone[data-swipe-direction="down"]) body::after {
     animation: app-bar-grow-in var(--duration-app-dissolve) var(--ease-app-dissolve) both;
 }
 
+[data-fill] {
+    transform-origin: 0 50%;
+    animation: app-fill-in var(--duration-app-dissolve) var(--ease-app-dissolve) both;
+}
+
+[data-fill="prev"] {
+    animation-name: app-fill-out;
+}
+
 .app-segment-in {
     transform-origin: 0 50%;
     animation: app-grow-in var(--duration-app-dissolve) var(--ease-app-dissolve) both;
@@ -907,6 +899,11 @@ html:has(.app-sheet-phone[data-swipe-direction="down"]) body::after {
 .app-empty-row {
     animation: app-empty-in var(--duration-app-dissolve) var(--ease-app-dissolve) both;
     animation-delay: calc(var(--i, 0) * 42ms);
+}
+
+/* A step that mounts what was already on screen shows it at once. */
+[data-entered] :is(.app-row-in, .app-empty-row):not([data-flow-in]) {
+    animation: none;
 }
 
 .app-days-in > button,
@@ -1011,6 +1008,33 @@ html:active-view-transition-type(push-left):active-view-transition-type(back)::v
     }
 }
 
+/* The settings nav stays through a section change, so its mark can be seen travelling. */
+html:active-view-transition-type(dissolve) [data-settings-rail] {
+    view-transition-name: settings-rail;
+}
+
+html:active-view-transition-type(dissolve)::view-transition-group(settings-rail) {
+    animation: none;
+}
+
+html:active-view-transition-type(dissolve)::view-transition-old(settings-rail) {
+    display: none;
+}
+
+html:active-view-transition-type(dissolve)::view-transition-new(settings-rail) {
+    animation: none;
+}
+
+/* On its way into or out of settings there is only one. `:not(:only-child)` matches nothing on these. */
+html:active-view-transition-type(dissolve)::view-transition-old(settings-rail):only-child {
+    display: block;
+    animation: app-dissolve-out var(--duration-app-press) var(--ease-app-dissolve) both;
+}
+
+html:active-view-transition-type(dissolve)::view-transition-new(settings-rail):only-child {
+    animation: app-dissolve-in var(--duration-app-dissolve) var(--ease-app-dissolve) both;
+}
+
 html:active-view-transition-type(dissolve)::view-transition-old(app-content) {
     animation: app-dissolve-out var(--duration-app-press) var(--ease-app-dissolve) both;
 }
@@ -1073,7 +1097,7 @@ html:active-view-transition-type(dissolve)::view-transition-new(app-content) {
 }
 
 .app-home-meter [data-slot="progress-indicator"] {
-    animation: app-progress-in var(--duration-app-dissolve) var(--ease-app-dissolve) calc(var(--i, 0) * 40ms) both;
+    animation: app-progress-in var(--duration-app-dissolve) var(--ease-app-dissolve) calc(var(--i, 0) * 40ms) backwards;
 }
 
 .app-home-meter [data-slot="progress-indicator"]:dir(rtl) {
@@ -1195,11 +1219,13 @@ div:has(> .app-sheet-phone[data-swipe-direction="down"]) {
     color: var(--color-app-warn);
 }
 
+.app-shell [data-slot="field-error"] {
+    animation: app-dissolve-in var(--duration-app-dissolve) var(--ease-app-dissolve) both;
+}
+
 /* Transactions desk: row fill dissolves on selection and rows rise once after mount. */
 .app-tx-row {
-    transition:
-        background-color var(--duration-app-dissolve) var(--ease-app-dissolve),
-        box-shadow var(--duration-app-dissolve) var(--ease-app-dissolve);
+    transition: background-color var(--duration-app-dissolve) var(--ease-app-dissolve);
 }
 
 .app-tx-row:hover {
@@ -1240,43 +1266,36 @@ div:has(> .app-sheet-phone[data-swipe-direction="down"]) {
     }
 }
 
-.app-tx-row[data-state="selected"],
-.app-tx-row[data-state="picked"] {
-    background-color: var(--color-app-fill);
-    box-shadow:
-        0 1px 2px var(--color-app-panel-shadow),
-        inset 0 0 0 1px var(--color-app-rule);
+/* Drawn inside the row, so a neighbor never covers an edge and two picked rows keep separate rings. */
+.app-tx-row::after {
+    content: "";
+    position: absolute;
+    inset: 1px var(--tx-reach, 0px) calc(1px + var(--tx-drop, 0px)) 0;
+    border: 1px solid var(--color-app-tint);
+    border-radius: var(--radius-app-sm);
+    background-color: color-mix(in oklab, var(--color-app-tint) 7%, transparent);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity var(--duration-app-dissolve) var(--ease-app-dissolve);
 }
 
+.app-tx-row:is([data-state="selected"], [data-state="picked"])::after {
+    opacity: 1;
+}
+
+/* The same ring as a selection, because it is the one that keeps its shape while the entry pane opens. */
 .app-tx-row:has(:focus-visible) {
     background-color: transparent;
-    box-shadow: none;
-    outline: 2px solid var(--color-app-tint);
-    outline-offset: -2px;
 }
 
-/* Rows keep their natural height; where interpolate-size is missing the new row skips the grow and only rises. */
-[data-rows-enter] .app-tx-row {
-    interpolate-size: allow-keywords;
-    overflow: hidden;
-    transition:
-        height var(--duration-app-dissolve) var(--ease-app-dissolve),
-        min-height var(--duration-app-dissolve) var(--ease-app-dissolve),
-        padding-block var(--duration-app-dissolve) var(--ease-app-dissolve),
-        opacity var(--duration-app-dissolve) var(--ease-app-dissolve),
-        transform var(--duration-app-dissolve) var(--ease-app-dissolve),
-        background-color var(--duration-app-dissolve) var(--ease-app-dissolve),
-        box-shadow var(--duration-app-dissolve) var(--ease-app-dissolve);
+.app-tx-row:has(:focus-visible)::after {
+    border-width: 2px;
+    opacity: 1;
+    transition: none;
 }
 
-@starting-style {
-    [data-rows-enter] .app-tx-row {
-        height: 0;
-        min-height: 0;
-        padding-block: 0;
-        opacity: 0;
-        transform: translateY(6px);
-    }
+.app-tx-row:not([data-state="selected"], [data-state="picked"]):has(:focus-visible)::after {
+    background-color: transparent;
 }
 
 .app-tx-detail .app-step-in[data-step],
@@ -1288,14 +1307,46 @@ div:has(> .app-sheet-phone[data-swipe-direction="down"]) {
     animation: app-dissolve-in var(--duration-app-dissolve) var(--ease-app-dissolve) both;
 }
 
-/* SwapText: the old label fades out while the new one fades in over it, in one grid cell. No reduced-motion override:
-   the global rule zeroes the duration, and animationend still has to fire to drop the old layer. */
 .app-swap-in {
     animation: app-dissolve-in var(--duration-app-dissolve) var(--ease-app-dissolve) both;
 }
 
-.app-swap-out {
-    animation: app-dissolve-out var(--duration-app-dissolve) var(--ease-app-dissolve) both;
+/* Until lib/row-mark.ts has measured the list, the chosen row or day draws its own fill and ring. */
+[data-row-mark] {
+    transition: opacity var(--duration-app-dissolve) var(--ease-app-dissolve);
+}
+
+[data-marked] > [data-row-mark] {
+    opacity: 1;
+}
+
+[data-marked] [data-carried] {
+    background-color: transparent;
+}
+
+[data-marked]
+    [data-row-head][data-carried]:not(:has([data-row-main]:focus-visible), [data-flow-over], [data-flow-over] *)::after,
+[data-marked] [data-day][data-carried]:not(:focus-visible)::after {
+    box-shadow: none;
+}
+
+/* A row crossing others is solid. The mark of a chosen row is drawn behind all of them, so that row wears its own. */
+[data-flow-over] {
+    position: relative;
+    z-index: 1;
+    background-color: var(--color-app-page);
+}
+
+[data-flow-over][data-carried],
+[data-flow-over] [data-carried] {
+    background-color: var(--color-app-fill);
+}
+
+/* The fading copy of a removed row (lib/reflow.ts) must not play its entrance again. */
+[data-flow-leaving],
+[data-flow-leaving] * {
+    animation: none !important;
+    transition: none !important;
 }
 
 /* A reviewed row fades where it stood. lib/flip.ts lifts it out of the flow and slides the rows below into its gap
@@ -1313,7 +1364,6 @@ div:has(> .app-sheet-phone[data-swipe-direction="down"]) {
     .app-tx-row,
     .app-tx-row :is(span, button),
     .app-tx-day span,
-    [data-rows-enter] .app-tx-row,
     .app-tx-detail .app-step-in[data-step],
     .app-tx-pane .app-step-in[data-step],
     .app-tx-saved,
@@ -1330,29 +1380,16 @@ div:has(> .app-sheet-phone[data-swipe-direction="down"]) {
     --ease-app-slide-soft: cubic-bezier(0.22, 0.7, 0.2, 1);
 }
 
-.app-settings-nav-row {
-    isolation: isolate;
-}
-
-.app-settings-nav-row::before {
-    content: "";
-    position: absolute;
-    inset: 0;
-    z-index: -1;
+/* The current row draws its own background until the mark has been placed. */
+.app-settings-nav-mark,
+.app-settings-nav-mark[hidden] ~ * .app-settings-nav-row[data-on] {
     border-radius: var(--radius-app-sm);
     background-color: color-mix(in oklab, var(--color-app-ink) 11%, var(--color-app-float));
     box-shadow: var(--shadow-app-segment);
-    opacity: 0;
-    pointer-events: none;
-    transition: opacity var(--duration-app-press) var(--ease-app-dissolve);
 }
 
 .app-settings-nav-row[data-on] {
     color: var(--color-app-ink);
-}
-
-.app-settings-nav-row[data-on]::before {
-    opacity: 1;
 }
 
 .app-settings-pane {
@@ -1365,21 +1402,6 @@ div:has(> .app-sheet-phone[data-swipe-direction="down"]) {
 
 .app-settings-status {
     animation: app-settings-status-in var(--duration-app-press) var(--ease-app-dissolve) both;
-}
-
-/* Settings tabs are neutral: the accent is kept for primary actions. */
-.app-settings-pane
-    [data-slot="tabs"][data-variant="underline"]
-    > [data-slot="tabs-list"]
-    > [data-slot="tabs-indicator"] {
-    background-color: var(--color-app-ink);
-}
-
-.app-settings-pane
-    [data-slot="tabs"][data-variant="underline"]
-    > [data-slot="tabs-list"]
-    > [data-slot="tabs-trigger"][data-active] {
-    color: var(--color-app-ink);
 }
 
 .app-settings-pane [data-setting-marked] {
@@ -1457,7 +1479,6 @@ div:has(> .app-sheet-phone[data-swipe-direction="down"]) {
 /* Reorder lifts in at the press speed and settles to its dropped slot at the dissolve speed. */
 .app-reorder-row {
     transition:
-        translate var(--duration-app-dissolve) var(--ease-app-slide-soft),
         transform var(--duration-app-dissolve) var(--ease-app-slide-soft),
         background-color var(--duration-app-press) var(--ease-app-dissolve),
         box-shadow var(--duration-app-press) var(--ease-app-dissolve);
@@ -1514,8 +1535,7 @@ div:has(> .app-sheet-phone[data-swipe-direction="down"]) {
     .app-reorder-row,
     .app-settings-pane [data-rows-enter] tbody tr,
     [data-restoring] [data-slot="switch-thumb"],
-    [data-restoring] [data-slot="toggle-group-item"],
-    .app-settings-nav-row::before {
+    [data-restoring] [data-slot="toggle-group-item"] {
         animation: none;
         transition: none;
         transform: none;
@@ -1528,74 +1548,18 @@ div:has(> .app-sheet-phone[data-swipe-direction="down"]) {
     }
 }
 
-/* Goals ledger: rows revealed after first paint rise once, and phone rows share the table's reveal. */
 .app-goal-row:has([data-recurring-opener]:focus-visible) {
     border-radius: var(--radius-app-sm);
     outline: 2px solid var(--color-app-tint);
     outline-offset: -2px;
 }
 
-[data-rows-enter] .app-goal-row {
-    transition:
-        opacity var(--duration-app-dissolve) var(--ease-app-dissolve),
-        transform var(--duration-app-dissolve) var(--ease-app-dissolve),
-        background-color 150ms var(--ease-app-dissolve);
-}
-
-@starting-style {
-    [data-rows-enter] .app-goal-row {
-        opacity: 0;
-        transform: translateY(6px);
-    }
-}
-
-.app-goal-dock[data-closing] {
-    animation: goal-dock-close var(--duration-app-dissolve) var(--ease-app-dissolve) both;
-}
-
-@keyframes goal-dock-close {
-    to {
-        width: 0;
-        opacity: 0;
-        translate: 16px 0;
-    }
-}
-
-@media (prefers-reduced-motion: no-preference) {
-    .app-goals .dash-figure span.transition-transform {
-        transition-timing-function: var(--ease-app-slide);
-        transition-duration: var(--duration-app-slide) !important;
-    }
-}
-
 .app-goal-chart .recharts-line-curve {
     animation: app-wipe-in var(--duration-app-dissolve) var(--ease-app-dissolve) both;
 }
 
-[data-goal-exit] {
-    display: grid;
-    grid-template-rows: 1fr;
-    animation: goal-row-exit var(--duration-app-dissolve) var(--ease-app-exit) both;
-}
-
-[data-goal-exit] > div {
-    min-height: 0;
-    overflow: hidden;
-}
-
-@keyframes goal-row-exit {
-    to {
-        opacity: 0;
-        grid-template-rows: 0fr;
-    }
-}
-
 .app-goal-tab {
     animation: app-dissolve-in var(--duration-app-dissolve) var(--ease-app-dissolve) both;
-}
-
-.app-goal-row .app-chart-in {
-    transition: width var(--duration-app-dissolve) var(--ease-app-dissolve);
 }
 
 [data-goal-reached] .app-goal-badge-in {
@@ -1636,11 +1600,6 @@ div:has(> .app-sheet-phone[data-swipe-direction="down"]) {
         animation: app-grow-in var(--duration-app-reveal) cubic-bezier(0.2, 0, 0, 1) both;
     }
 
-    .app-ins-row {
-        animation: app-rise-in var(--duration-app-dissolve) cubic-bezier(0.2, 0, 0, 1) both;
-        animation-delay: min(120ms, calc(var(--i, 0) * 24ms));
-    }
-
     .app-ins-step {
         animation: app-dissolve-in 160ms cubic-bezier(0.2, 0, 0, 1) both;
     }
@@ -1648,7 +1607,6 @@ div:has(> .app-sheet-phone[data-swipe-direction="down"]) {
 
 @media (prefers-reduced-motion: reduce) {
     .app-ins-fill,
-    .app-ins-row,
     .app-ins-step,
     .app-ins-sheet,
     .app-ins-drawer {

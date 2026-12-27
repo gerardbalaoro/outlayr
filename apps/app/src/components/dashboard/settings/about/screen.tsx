@@ -3,14 +3,15 @@ import ArrowUpRight01Icon from "@hugeicons/core-free-icons/ArrowUpRight01Icon";
 import { HugeiconsIcon } from "@hugeicons/react";
 import { SITE_URL } from "@outlayr/shared/urls";
 import { useNavigate, useSearch } from "@tanstack/react-router";
-import { Tabs } from "panelui-web/tabs";
 import type { ReactNode } from "react";
 import { Suspense, lazy } from "react";
 import { useIntlayer } from "react-intlayer";
 import { toast } from "sonner";
 
 import { useInstantSetting } from "@/components/dashboard/settings/instant-save";
+import { flowMotion } from "@/components/ui/flow-motion";
 import { Switch } from "@/components/ui/switch";
+import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { metaFlag, useMeta } from "@/lib/ledger-settings";
 
 import packageJson from "../../../../../../native/package.json";
@@ -150,7 +151,7 @@ function LabFlag({
     const full = useIntlayer("dashboard-settings");
     const meta = useMeta();
     const instant = useInstantSetting(metaKey, String(metaFlag(meta, metaKey, fallback)));
-    let status: ReactNode;
+    let status: string | undefined;
     if (instant.status === "saving") {
         status = full.frame.saving.value;
     } else if (instant.status === "saved") {
@@ -238,14 +239,24 @@ export function AboutSettings() {
     const open = (next: AboutTab) =>
         navigate({ replace: true, resetScroll: false, search: { tab: next }, to: "/settings/about" });
     return (
-        <div className="flex min-w-0 flex-col gap-6 pb-8 max-sm:gap-5">
+        <div className="flex min-w-0 flex-col gap-6 pb-8 max-sm:gap-5" ref={flowMotion}>
             <SectionHead action={tab === "about" ? <SuggestButton /> : undefined} title={copy.about} />
-            <Tabs onValueChange={(next) => open(next)} value={tab} variant="underline">
-                <Tabs.List aria-label={copy.about.value}>
-                    <Tabs.Trigger value="about">{copy.about}</Tabs.Trigger>
-                    <Tabs.Trigger value="licenses">{copy.tabLicenses}</Tabs.Trigger>
-                    <Tabs.Trigger value="lab">{copy.featureLab}</Tabs.Trigger>
-                </Tabs.List>
+            <Tabs onValueChange={(next) => open(next)} value={tab}>
+                <TabsList
+                    aria-label={copy.about.value}
+                    className="border-app-rule w-full justify-start border-b p-0 group-data-horizontal/tabs:h-10"
+                    variant="line"
+                >
+                    <TabsTrigger className="h-10 flex-none px-3" value="about">
+                        {copy.about}
+                    </TabsTrigger>
+                    <TabsTrigger className="h-10 flex-none px-3" value="licenses">
+                        {copy.tabLicenses}
+                    </TabsTrigger>
+                    <TabsTrigger className="h-10 flex-none px-3" value="lab">
+                        {copy.featureLab}
+                    </TabsTrigger>
+                </TabsList>
             </Tabs>
             <div className="flex min-w-0 flex-col gap-6 max-sm:gap-5" data-motion="dissolve" key={tab}>
                 {tab === "about" ? <AboutTabView onLicenses={() => open("licenses")} /> : null}

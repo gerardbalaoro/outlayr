@@ -192,6 +192,7 @@ function RangeSettings({
         <SettingsSection action={rangeAction} title={isArchive ? copy.archive : copy.range}>
             {isArchive ? (
                 <SettingRow
+                    key="archive"
                     hint={
                         <>
                             <span className="block">{copy.wholeLedger}</span>
@@ -1166,7 +1167,6 @@ export function DataSettings() {
                     aria-label={settingsCopy.sections.data.value}
                     className="border-app-rule flex w-full flex-wrap justify-start gap-x-5 rounded-none border-b bg-transparent p-0 shadow-none group-data-horizontal/tabs:h-auto sm:gap-6"
                     indicatorClassName="bg-app-ink"
-                    underline="flush"
                     variant="line"
                 >
                     {DATA_TABS.map((name) => (

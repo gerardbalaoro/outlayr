@@ -20,5 +20,7 @@ export {
 } from "@hugeicons/core-free-icons/CalendarCheckIn01Icon";
 export { default as ImportIcon, default as ImportActiveIcon } from "@hugeicons/core-free-icons/Upload04Icon";
 export { default as RulesIcon, default as RulesActiveIcon } from "@hugeicons/core-free-icons/MagicWand01Icon";
+export { default as MoreIcon, default as MoreActiveIcon } from "@hugeicons/core-free-icons/MoreHorizontalIcon";
+export { default as SettingsIcon, default as SettingsActiveIcon } from "@hugeicons/core-free-icons/Settings02Icon";
 
 export const ACTIVE_ICON_STROKE: number | undefined = 1.6;

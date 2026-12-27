@@ -14,6 +14,7 @@ import { useIntlayer, useLocale } from "react-intlayer";
 import { useDateFormat } from "@/components/dashboard/home/format";
 import { useDashboard } from "@/components/dashboard/shell/dashboard";
 import { Button } from "@/components/ui/button";
+import { ChartSpan } from "@/components/ui/chart-motion";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "@/components/ui/popover";
 import { Progress } from "@/components/ui/progress";
@@ -24,6 +25,7 @@ import { LedgerSettingsContext } from "@/lib/ledger-settings";
 import { cn } from "@/lib/utils";
 
 import { KpiBand, KpiCell } from "../kpi-band";
+import { SteadyLabel } from "../steady-label";
 import { MONTHS_AHEAD } from "./model";
 import type { LineStatus } from "./model";
 import type { PaceChartProps } from "./pace-chart";
@@ -71,6 +73,10 @@ export function useBudgetMonth() {
     };
 }
 
+// An arrow that runs out of months keeps the keyboard's place.
+const ARROW =
+    "text-muted-foreground hover:text-app-ink size-app-control data-disabled:pointer-events-none data-disabled:opacity-50";
+
 const pad = (value: number) => String(value).padStart(2, "0");
 
 export function MonthStepper() {
@@ -81,13 +87,18 @@ export function MonthStepper() {
     const [year, setYear] = useState(() => Number(month.key.slice(0, 4)));
     const firstYear = Number(month.first.slice(0, 4));
     const lastYear = Number(month.last.slice(0, 4));
+    // The arrows keep their place while the months between them go by.
+    const longest = Array.from({ length: 12 }, (_, index) => names.long(`${month.key.slice(0, 4)}-${pad(index + 1)}`))
+        .toSorted((a, b) => b.length - a.length)
+        .slice(0, 1);
     const yearMonths = Array.from({ length: 12 }, (_, index) => `${year}-${pad(index + 1)}`);
     return (
         <div className="h-app-control inline-flex items-center gap-0.5 whitespace-nowrap">
             <Button
                 aria-label={copy.previous.value}
-                className="text-muted-foreground hover:text-app-ink size-app-control"
+                className={ARROW}
                 disabled={!month.canPrev}
+                focusableWhenDisabled
                 onClick={() => month.step(-1)}
                 size="icon-sm"
                 variant="ghost"
@@ -104,7 +115,11 @@ export function MonthStepper() {
                 open={open}
             >
                 <PopoverTrigger render={<Button className="text-app-body gap-1 px-2 font-medium" variant="ghost" />}>
-                    <span className="dash-figure">{names.long(month.key)}</span>
+                    <span className="dash-figure">
+                        <SteadyLabel className="text-center" options={longest}>
+                            {names.long(month.key)}
+                        </SteadyLabel>
+                    </span>
                     <HugeiconsIcon
                         className="text-muted-foreground"
                         icon={ChevronDownIcon}
@@ -163,8 +178,9 @@ export function MonthStepper() {
             </Popover>
             <Button
                 aria-label={copy.next.value}
-                className="text-muted-foreground hover:text-app-ink size-app-control"
+                className={ARROW}
                 disabled={!month.canNext}
+                focusableWhenDisabled
                 onClick={() => month.step(1)}
                 size="icon-sm"
                 variant="ghost"
@@ -241,17 +257,18 @@ export function Meter({
                 value={fill * PERCENT}
             />
             {overShare > 0 ? (
-                <i
+                <ChartSpan
                     aria-hidden
                     className="bg-app-danger-text absolute inset-y-0 end-0 block rounded-e-full"
-                    style={{ width: `${overShare * PERCENT}%` }}
+                    value={overShare * PERCENT}
                 />
             ) : null}
             {todayShare === null ? null : (
-                <i
+                <ChartSpan
                     aria-hidden
-                    className="bg-app-ink absolute inset-y-0 block w-px motion-safe:animate-[app-dissolve-in_var(--duration-app-dissolve)_var(--ease-app-dissolve)_both]"
-                    style={{ left: `calc(${clamp(todayShare) * PERCENT}% - 0.5px)` }}
+                    className="bg-app-ink absolute inset-y-0 block w-px -translate-x-1/2 motion-safe:animate-[app-dissolve-in_var(--duration-app-dissolve)_var(--ease-app-dissolve)_both]"
+                    dimension="left"
+                    value={clamp(todayShare) * PERCENT}
                 />
             )}
         </span>

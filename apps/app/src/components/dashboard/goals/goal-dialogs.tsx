@@ -14,12 +14,13 @@ import { useLedgerCommitter } from "@/components/dashboard/shell/ledger-committe
 import { AccountTile } from "@/components/ledger/tiles";
 import { anyPendingDraft, useAmountDraft } from "@/components/ui/amount-draft";
 import { Button } from "@/components/ui/button";
+import { ChartSpan } from "@/components/ui/chart-motion";
 import { DateField } from "@/components/ui/date-field";
 import { ExchangeField } from "@/components/ui/exchange-field";
 import { Field, FieldError, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Tabs, TabsList, TabsPanels, TabsTrigger } from "@/components/ui/tabs";
 import { parseAmount } from "@/lib/account-writes";
 import { wallInstant, wallText } from "@/lib/entry-writes";
 import { useNumberLocale } from "@/lib/exchange-locale";
@@ -201,13 +202,13 @@ function DeadlineTabs({ onPick, value }: { onPick: (next: "none" | "date") => vo
         >
             <TabsList aria-label={dialog.deadline.value} className="bg-app-fill w-full p-1" size="input">
                 <TabsTrigger
-                    className="flex-1 duration-(--duration-app-dissolve) ease-(--ease-app-dissolve)"
+                    className="h-full flex-1 duration-(--duration-app-dissolve) ease-(--ease-app-dissolve)"
                     value="none"
                 >
                     {dialog.noDeadline}
                 </TabsTrigger>
                 <TabsTrigger
-                    className="flex-1 duration-(--duration-app-dissolve) ease-(--ease-app-dissolve)"
+                    className="h-full flex-1 duration-(--duration-app-dissolve) ease-(--ease-app-dissolve)"
                     value="date"
                 >
                     {dialog.byDate}
@@ -486,22 +487,24 @@ function GoalDeadlineSection({
 }) {
     const { dialog } = useIntlayer("dashboard-goals");
     return (
-        <>
+        <div>
             <DeadlineTabs onPick={onPick} value={tab} />
-            {tab === "date" ? (
-                <div className="app-goal-tab">
-                    <DeadlineField
-                        bad={bad}
-                        day={day}
-                        focusRef={focusRef}
-                        label={dialog.deadline.value}
-                        min={min}
-                        onDay={onDay}
-                        onInvalid={onInvalid}
-                    />
-                </div>
-            ) : null}
-        </>
+            <TabsPanels>
+                {tab === "date" ? (
+                    <div className="app-goal-tab pt-3">
+                        <DeadlineField
+                            bad={bad}
+                            day={day}
+                            focusRef={focusRef}
+                            label={dialog.deadline.value}
+                            min={min}
+                            onDay={onDay}
+                            onInvalid={onInvalid}
+                        />
+                    </div>
+                ) : null}
+            </TabsPanels>
+        </div>
     );
 }
 
@@ -836,14 +839,13 @@ function TransferPreview({ after, view }: { after: number; view: GoalView }) {
     return (
         <div className="app-rise-in flex flex-col gap-2 pt-1">
             <div className="bg-app-strong rounded-app-xs relative h-1.5 overflow-hidden">
-                <i
-                    className="bg-app-ink block h-full rounded-[inherit] transition-[width] duration-(--duration-app-dissolve) ease-(--ease-app-dissolve)"
-                    style={{ width: `${fraction * 100}%` }}
-                />
+                <ChartSpan className="bg-app-ink block h-full rounded-[inherit]" value={fraction * 100} />
                 {even === null ? null : (
-                    <i
-                        className="bg-app-ink absolute top-1/2 h-3.5 w-0.5 -translate-y-1/2"
-                        style={{ left: `calc(${even * 100}% - 1px)`, boxShadow: "0 0 0 1px var(--color-app-bg)" }}
+                    <ChartSpan
+                        className="bg-app-ink absolute top-1/2 h-3.5 w-0.5 -translate-x-1/2 -translate-y-1/2"
+                        value={even * 100}
+                        dimension="left"
+                        style={{ boxShadow: "0 0 0 1px var(--color-app-bg)" }}
                     />
                 )}
             </div>

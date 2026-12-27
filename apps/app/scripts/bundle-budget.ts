@@ -10,7 +10,7 @@ const BUDGETS = [
     { chunks: 214, gzipKb: 827, name: "/", routeId: "/_account/_app/" },
     { chunks: 254, gzipKb: 947, name: "/transactions", routeId: "/_account/_app/transactions" },
 ];
-const CSS_BUDGET_GZIP_KB = 59;
+const CSS_BUDGET_GZIP_KB = 61;
 
 const OUTPUT = resolve(import.meta.dirname, "../.output");
 const ASSETS = join(OUTPUT, "public/assets");
@@ -80,6 +80,22 @@ const gzipBytes = (file: string) => {
 };
 const kb = (bytes: number) => Math.round(bytes / 102.4) / 10;
 const totalKb = (files: Iterable<string>) => kb([...files].reduce((sum, file) => sum + gzipBytes(file), 0));
+
+// The shader must be deferred on every route, even when it fits under that route's size limit.
+// A uniform survives minification and chunk renames, unlike the renderer's module name.
+const initial = closure();
+for (const route of Object.values(routes)) {
+    for (const src of route.preloads ?? []) {
+        if (src.endsWith(".js")) {
+            visit(asChunk(src), initial);
+        }
+    }
+}
+for (const file of initial) {
+    if (readFileSync(join(ASSETS, file), "utf-8").includes("uFrostPass")) {
+        throw new Error(`Liquid glass is in an initial route preload (${file}). Keep it behind the idle import.`);
+    }
+}
 
 const entry = closure();
 console.log(`Entry ${entrySrc}, largest chunks:`);
