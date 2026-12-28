@@ -201,6 +201,31 @@ export const remove = mutation({
     },
 });
 
+/** For a caller that has just looked whether it can go: nothing waits in a queue, and a failed try is its to repeat. */
+export const removeNow = action({
+    args: { key: v.string(), provider },
+    returns: v.null(),
+    handler: async (ctx, args) => {
+        if (!(await ctx.runMutation(internal.objects.removeStored, { key: args.key }))) {
+            await bucketFor(args.provider)?.delete(args.key);
+        }
+        return null;
+    },
+});
+
+export const removeStored = internalMutation({
+    args: { key: v.string() },
+    returns: v.boolean(),
+    handler: async (ctx, args) => {
+        const row = await objectFor(ctx, args.key);
+        if (row) {
+            await ctx.db.delete("objects", row._id);
+            await deleteBlob(ctx, row.storageId);
+        }
+        return row !== null;
+    },
+});
+
 export const removeFromBucket = internalAction({
     args: { attempt: v.number(), key: v.string(), provider },
     returns: v.null(),

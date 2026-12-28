@@ -25,6 +25,7 @@ import profilesTable from "./_generated/tables/profiles";
 import { releaseObject } from "./lib/account";
 import { requireUserId } from "./lib/auth";
 import { dieAsConvexError } from "./lib/convexError";
+import { withoutErased } from "./lib/erasedPhotos";
 import { isPhotoName, merchantLogoUrl, ownsPhotoKey, photoKeyFor, photoOwnerFromKey } from "./lib/photoKeys";
 import { currentLook, dieNotProfileMember, isReferenced, resolveLedger, sharedLedgers } from "./lib/profileLedger";
 import { refsTo } from "./lib/refsTo";
@@ -98,7 +99,7 @@ const checkPhotoQuota = Effect.fn("Photos.checkPhotoQuota")(function* checkPhoto
         .table(photoSizesTable)
         .index("by_user", (q) => q.eq("userId", userId))
         .collect();
-    const used = stored.reduce((total, row) => total + row.bytes, 0);
+    const used = stored.reduce((total, row) => total + (row.goneBy === undefined ? row.bytes : 0), 0);
     if (used >= limit || (bytes !== undefined && used + bytes > limit)) {
         return yield* new PhotoQuotaExceeded({ limit, used });
     }
@@ -118,6 +119,8 @@ const reserveUploadKey = Effect.fn("Photos.reserveUploadKey")(function* reserveU
     const writer = yield* DatabaseWriter;
     const existing = yield* photoSizeOf(key);
     if (existing) {
+        // An erase let go of the photo that had this name, and this one is new.
+        yield* writer.table(photoSizesTable).patch(existing._id, { goneBy: undefined });
         return;
     }
     const unweighed = yield* reader
@@ -351,7 +354,10 @@ const readUrls = FunctionImpl.make(
                 return yield* new PhotoReadTooLarge({ keys: args.keys.length, limit: PHOTO_URL_BATCH_LIMIT });
             }
 
-            const own = args.keys.filter((key) => ownsPhotoKey(userId, key));
+            const own = yield* withoutErased(
+                userId,
+                args.keys.filter((key) => ownsPhotoKey(userId, key))
+            );
             const shared = yield* sharedPhotoKeys(
                 userId,
                 args.keys.filter((key) => !ownsPhotoKey(userId, key) && photoOwnerFromKey(key) !== null)

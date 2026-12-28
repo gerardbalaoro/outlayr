@@ -383,8 +383,8 @@ export const purgeUserBatch = Effect.fn("Account.purgeUserBatch")(function* purg
     return { done: true, removed: mailRemoved };
 });
 
-/** Only for an account being erased or already gone. */
-export const releaseObject = Effect.fn("Account.releaseObject")(function* releaseObject(ctx: MutationCtx, key: string) {
+/** A photo of before the storage component. False when this is not one. */
+export const dropMapped = Effect.fn("Account.dropMapped")(function* dropMapped(ctx: MutationCtx, key: string) {
     const mapping = yield* Effect.promise(() =>
         ctx.db
             .query("photoObjects")
@@ -394,6 +394,13 @@ export const releaseObject = Effect.fn("Account.releaseObject")(function* releas
     if (mapping) {
         yield* Effect.promise(() => ctx.db.delete(mapping._id));
         yield* Effect.promise(() => ctx.storage.delete(mapping.storageId));
+    }
+    return mapping !== null;
+});
+
+/** Only for a photo nothing live names, or an account being erased. */
+export const releaseObject = Effect.fn("Account.releaseObject")(function* releaseObject(ctx: MutationCtx, key: string) {
+    if (yield* dropMapped(ctx, key)) {
         return;
     }
     const setup = yield* storageSetup;

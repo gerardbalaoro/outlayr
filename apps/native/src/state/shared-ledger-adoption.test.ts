@@ -68,15 +68,18 @@ vi.mock("@/db/client", () => ({
     },
 }));
 vi.mock("@/data/profile-ledger-files", async () => {
-    const { databaseNameFor } = await import("@/domain/profiles");
+    const { databaseNameFor, parseProfileId } = await import("@/domain/profiles");
     const exists = (id: string) => mockFiles.has(databaseNameFor(id));
     return {
         clearProfileLedgerReady: () => undefined,
         deleteProfileLedger: (id: string) => Effect.sync(() => mockFiles.delete(databaseNameFor(id))),
         markProfileLedgerReady: () => undefined,
+        openProfileLedger: (id: string) => Effect.sync(() => mockFiles.get(databaseNameFor(id))),
         profileLedgerDeletionPending: exists,
         profileLedgerExists: exists,
         profileLedgerFileExists: exists,
+        profileLedgerIds: () =>
+            [...mockFiles.keys()].flatMap((name) => parseProfileId(name.replaceAll(/^outlayr-|\.db$/g, "")) ?? []),
     };
 });
 vi.mock("@/data/pending-writes", async (importOriginal) => ({
@@ -117,11 +120,14 @@ vi.mock("@/lib/convex", async (importOriginal) => ({
 
 import { Meta } from "@/data/app-meta-core";
 import { eraseLedger } from "@/data/erase-core";
+import { clearResidue, noteErasedPhotos } from "@/data/erased-traces";
+import { openKept } from "@/data/kept-ledgers";
 import { adoptedAccount, markAdopted } from "@/data/ledger-adoption";
 import { reopenDrains } from "@/data/pending-writes";
 import { openProfileRegistry } from "@/data/profile-registry";
 import { runSync } from "@/data/sync-engine-core";
 import { enableSyncForAccount, setSyncEnabled } from "@/data/sync-outbox-core";
+import { tombstoneProfiles, wipePersonal } from "@/data/whole-erase";
 import type { Database } from "@/db/client";
 import { accounts, categories, mainBudget, outbox, profiles, transactions } from "@/db/schema";
 import { databaseNameFor } from "@/domain/profiles";
@@ -356,6 +362,35 @@ describe("a joined profile when someone signs in", () => {
         await expectFirstToCarryOn();
     });
 
+    it("keeps the photos of the entries that wait when someone else erases everything", async () => {
+        const unsent = { ...entry("Dinner"), imageUri: "file:///photos/dinner.jpg" };
+        await homeLedger().insert(transactions).values(unsent);
+        await signIn(second);
+        await run(reconcileJoinedProfiles());
+        const personal = openLedger();
+        let files = ["dinner.jpg", "gone.jpg"];
+
+        await run(wipePersonal(personal, "en", Effect.void));
+        // An older erase can still owe the same file by name.
+        await run(noteErasedPhotos(personal, [unsent.imageUri]));
+        await run(
+            clearResidue(personal, {
+                clearCalculator: Effect.void,
+                clearExports: Effect.void,
+                clearOutcomes: () => Effect.void,
+                clearSpotlight: Effect.void,
+                listPhotos: () => files.map((name) => ({ modifiedAt: AT.getTime(), name })),
+                openKept: openKept.pipe(Effect.orDie),
+                removePhoto: (name) => {
+                    files = files.filter((other) => other !== name);
+                },
+            })
+        );
+
+        await expect(run(Meta.get(personal, "eraseResidue"))).resolves.toBe(0);
+        expect(files).toStrictEqual(["dinner.jpg"]);
+    });
+
     it("refuses to move an entry into a ledger that syncs as someone else", async () => {
         await joinElsewhere(second);
         await signIn(second);
@@ -500,6 +535,37 @@ describe("a profile made without a connection", () => {
 
         mockAccount = maker;
         await expect(openHome(maker)).resolves.toBe(true);
+        await expect(signIn(maker)).resolves.toBe("settled");
+        await sync();
+        await expect(serverNotes(maker)).resolves.toStrictEqual(["Offline"]);
+    });
+
+    /** Everything erased here, and the app opened again on Personal. */
+    const eraseEverything = async () => {
+        const personal = personalLedger();
+        mockOpenProfile = undefined;
+        await run(tombstoneProfiles(personal, Date.now(), []));
+        await run(wipePersonal(personal, "en", Effect.void));
+        await run(openProfileRegistry(personal));
+    };
+
+    it("goes unsent with everything else its maker erases", async () => {
+        await openLedger().insert(transactions).values(entry("Offline"));
+        await eraseEverything();
+        expect(mockFiles.has(databaseNameFor(HOME))).toBe(false);
+        await expect(serverNotes(maker)).resolves.toStrictEqual([]);
+    });
+
+    it("stays with its photos when someone else erases everything", async () => {
+        const other = await seedProUser(mockServer);
+        await openLedger().insert(transactions).values(entry("Offline"));
+        await signIn(other);
+        await expect(signIn(other)).resolves.toBe("settled");
+        await eraseEverything();
+
+        await expect(run(Effect.scoped(openKept))).resolves.toContain(homeLedger());
+        await expect(serverNotes(other)).resolves.toStrictEqual([]);
+        mockOpenProfile = HOME;
         await expect(signIn(maker)).resolves.toBe("settled");
         await sync();
         await expect(serverNotes(maker)).resolves.toStrictEqual(["Offline"]);

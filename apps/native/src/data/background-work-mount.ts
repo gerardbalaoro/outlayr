@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as Layer from "effect/Layer";
 import * as Atom from "effect/reactivity/Atom";
+import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
 import type { Database } from "@/db/client";
@@ -14,6 +15,8 @@ import { callsRunAs, subscribeCloudAuthenticated, subscribeCloudReconnect } from
 import { DailyReminderSteps } from "@/lib/daily-reminder-sync";
 import { DueReminderPasses } from "@/lib/due-reminder-sync";
 import { EnrichmentSync } from "@/lib/enrichment-sync";
+import { subscribeEraseCleanup } from "@/lib/erase-cleanup";
+import { finishErase } from "@/lib/erase-residue";
 import { syncInstallmentReminders } from "@/lib/installment-reminder-sync";
 import { subscribeJoinedReconcile } from "@/lib/joined-profiles";
 import { replateLogos } from "@/lib/logo-replate";
@@ -26,6 +29,7 @@ import { indexSpotlight } from "@/lib/spotlight";
 import { syncSubscriptionReminders } from "@/lib/subscription-reminder-sync";
 import { SystemSurfaces } from "@/lib/system-sync";
 import { reconcileJoinedProfiles } from "@/state/joined-profiles-commands";
+import { leaveErasedProfile } from "@/state/leave-erased-profile";
 import { settleOutcomes } from "@/state/ori-outcomes";
 import { publishWidgets } from "@/widgets/publish";
 
@@ -113,7 +117,10 @@ const outcomeReportsAtom = Atom.family((db: Database) =>
         .atom(
             Effect.gen(function* outcomeReports() {
                 const watchAppState = yield* WatchAppState;
-                yield* Stream.mergeAll(
+                const cleanUp = Effect.andThen(finishErase(db), leaveErasedProfile(db)).pipe(
+                    Semaphore.makeUnsafe(1).withPermits(1)
+                );
+                const settling = Stream.mergeAll(
                     [
                         launchAndForegrounds(watchAppState),
                         signals(subscribeCloudAuthenticated),
@@ -122,8 +129,14 @@ const outcomeReportsAtom = Atom.family((db: Database) =>
                     { concurrency: "unbounded" }
                 ).pipe(
                     Stream.buffer({ capacity: 1, strategy: "sliding" }),
-                    Stream.runForEach(() => settleOutcomes(db))
+                    Stream.runForEach(() => Effect.andThen(cleanUp, settleOutcomes(db)))
                 );
+                // Apart: the other one can wait minutes for the server, and it asks for this one itself.
+                const cleaning = signals(subscribeEraseCleanup).pipe(
+                    Stream.buffer({ capacity: 1, strategy: "sliding" }),
+                    Stream.runForEach(() => cleanUp)
+                );
+                yield* Effect.all([settling, cleaning], { concurrency: "unbounded", discard: true });
             })
         )
         .pipe(Atom.withLabel("background-work:ori-outcomes"))

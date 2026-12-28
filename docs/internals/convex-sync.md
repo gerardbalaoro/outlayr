@@ -339,7 +339,93 @@ purge to race. Purging early is how you get resurrections. Erase data tombstones
 earlier restore. An archive carries `restoredAt` like any other column. A replicated row is
 never hard-deleted: the `AFTER DELETE` triggers drop its outbox entry, so the delete never
 reaches a peer, which keeps the row and pushes it back on its next write to it (a budget's
-period rollover is one). Tombstone instead, as `budgets-core.ts` and `erase-core.ts` do.
+period rollover is one). Tombstone instead, as `budgets-core.ts` and `erase-core.ts` do. The
+one exception is erasing everything, below, where the server writes the tombstones.
+
+### Erasing everything
+
+The phone drops its rows and seeds the default categories. The server does the rest
+(`dataErasure`), because it alone reaches the other devices, the banks and the webhooks.
+
+- **The moment is the server's.** The phone keeps when it was asked, on its own clock, and
+  turns it into the server's time when it gets through. The mutation records it in
+  `syncState.erasedAt` first and erases in pages after, so nothing comes back meanwhile.
+- **A row let in says so.** The push that weighs a row marks it with the erase it passed
+  (`sinceErase`) and its age on the server's clock (`writtenAt`), and the pages go by that. Not
+  by `seq`: a row pushed while the pages ran has a later one and still can be old. `writtenAt`
+  is what a second erase goes by, since `updatedAt` may have been raised to win. Only a ledger
+  that was erased has these, so nobody else's rows change. `erasedClocks` is how far each
+  device's clock was off at the moment, for the rows stored before it.
+- **A row's age is the server's too.** Each push carries `sentAt`, and `now - sentAt` is how
+  far that clock is off. An old row that arrives late gets a blank tombstone, never silence, so
+  its device drops it. A tie, or a clock nobody measured, keeps the row.
+- **Every push is weighed against what the erase leaves.** A stored row the pages have not
+  reached yet is blanked first, by the push itself. One rule then covers both orders.
+- **An old row can be there on purpose.** A guest's ledger or a backup is older than the erase
+  and must get in. The phone says so with `broughtAt`, and keeps what it had noted for them. A
+  profile the account itself made without a connection is not brought, however late it gets here,
+  nor when Personal is confirmed after it (`isBrought`). A build that can't is known by its
+  device: only one in `syncState.erasedDevices` had rows in what was erased. Ids no other
+  install can have tell too, so shared ones (default categories, settings, a month's plan)
+  don't.
+- **A schedule must not go on from an erased entry.** A phone that has not heard charges it as
+  a new entry, under a new id. `madeFrom` finds the entry it came from in the same push, since
+  the id is derived from it, and refuses both. A push cut between the two (500 rows) lets the
+  charge in.
+- **The server leaves the default categories live** (`putBackStarters`), under the names the
+  phone sent. They share their ids across devices, so a `dateCreated` past the moment is what
+  tells a new one from the erased one.
+- **A capture counts from when it was made.** Filed after the erase, it is written with the
+  time of the capture. The phone that erased, or has heard, drops it before it is filed. One from
+  an automation counts from when the server got it (`receivedAt`), and `inbox` leaves out those
+  from before.
+- **Settings are erased unless listed** (`KEPT_SETTINGS`). The web keeps rules, paused charges
+  and merchant names in settings no phone declares.
+- **A tombstone sent back is ignored.** Builds before this one stamp a currency on erased rows
+  and push them all; answering each with a new tombstone would never end.
+- **An owed erase has two halves**, the ledger's and the chats'. `everything: true` in
+  `oriChatErasures` is the first one, and its end and the profiles it takes are one write. The
+  chats can fail for days without holding up the sync.
+- **Pulls wait.** `cloud-sync.ts` refuses to pull while this phone still owes a ledger, or the
+  old rows would come down again. A page already on its way is dropped in the transaction that
+  would write it (`unlessWiped`).
+- **An owed erase belongs to who asked.** The request names them and the server refuses anyone
+  else. The answer can still find someone else signed in, or their ledger here, so the write
+  that takes the profiles looks at both. An adoption changes the rows and whose they are in
+  one write, or the answer could land between them. A profile still waiting for another maker
+  exists only on this phone, so its ledger and photos stay (`waitsForAnother`).
+- **A phone goes by its own clock.** `erasedSeen` is the server's moment and `erasedHere` the
+  same one on this phone, which is what its captures are dated by. The conversion can only err
+  early: a capture from just before the erase may stay, a new one is never lost.
+- **An erased profile that is open** learns it from its own pull, which names the erase only
+  when the server erased that profile's row, or its ledger. One with no row on the server was
+  made offline, so it hears of the account's last erase, and its `dateCreated` tells the phone
+  whether that covers it. The phone goes back to Personal and deletes the ledger from there. If
+  anything in it is from after the erase, the profile stays instead, with a neutral name and the
+  starting categories, and the next sync clears the rest.
+- **What is no row is cleaned up after** (`erased-traces.ts`): photo files, Spotlight, exports,
+  the pickers' copies, Ori's outcomes. `erasedPhotos` lists the files by name and `eraseResidue`
+  holds a number per erase, so a clean up only ticks off what it finished itself. A profile
+  deleted long ago left files nobody lists, so what no ledger names goes too, once every one
+  that stays could be read. `openKept` goes by the files, since a ledger can wait for an account
+  that is not signed in.
+- **The phone waits with a query** (`emptied`), and asks once. Repeating the mutation made it
+  lose to the server's own pages, which rewrite the job it reads, and closed the socket.
+- **Profiles that are or were shared are left out** by the server, whatever a phone sends. One
+  that is being erased can't be shared until it is gone.
+- **A photo is deleted from the bucket right after the check that no row names it**
+  (`releasePhotos`), with one try. A retry that waited could take the photo of a new entry, so
+  the cron checks again and asks again. Links stop at the moment of
+  the erase: `readUrls` leaves out a photo only an erased row names.
+- **Pages are cut by bytes, not only by rows**, since notes can be long, and the photo step
+  shares its lookups among the ledgers it has to search.
+- **A token that can't be opened is kept for at least a week**, with a try a day, in case the
+  server's key is what is wrong. Dropping it is logged.
+
+Known gap: a build without `sentAt`, on a phone whose clock is ahead, can bring back its edit to
+a month's plan or to a setting.
+
+Deploy the backend before any app that sends `sentAt`: an older one refuses the argument.
 
 ### R2 — Row-level last-writer-wins, not field-level
 

@@ -17,6 +17,7 @@ vi.mock("expo-localization", () => ({
     getCalendars: () => [{ timeZone: "America/Caracas" }],
     getLocales: () => [{ currencyCode: "USD", languageCode: "en", languageTag: "en-US" }],
 }));
+vi.mock("@/data/owed-erase", () => ({ owedErasers: () => [] }));
 vi.mock("@/lib/active-profile", async (importOriginal) => ({
     ...(await importOriginal<typeof import("@/lib/active-profile")>()),
     activeProfileId: () => mockProfile,
@@ -36,6 +37,7 @@ import { bootstrapLocalData } from "@/data/bootstrap";
 import { seededCategoryId } from "@/data/categories-core";
 import { eraseLedger } from "@/data/erase-core";
 import { completeAdoption } from "@/data/ledger-adoption";
+import * as ProfileRegistry from "@/data/profile-registry";
 import { acceptCurrency, setCurrency } from "@/data/settings-core";
 import { settleStartingCategories } from "@/data/starting-categories";
 import { outboxPendingCount, resetSyncForAccountSwitch } from "@/data/sync-outbox-core";
@@ -493,6 +495,7 @@ test("adds nothing to an account set up from another app's export", async () => 
 test("leaves a joined profile's categories to its owner's phone", async () => {
     vi.spyOn(JoinedProfiles, "activeLedgerIsJoined").mockReturnValue(true);
     mockProfile = HOME;
+    vi.spyOn(ProfileRegistry, "profileRegistry").mockReturnValue(migratedDatabase());
     const member = migratedDatabase();
     await run(bootstrapLocalData(member, { replicaFor: mockAccount.subject }));
     await signInBeforeFix(member);

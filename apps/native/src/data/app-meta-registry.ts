@@ -163,6 +163,19 @@ const BOOKKEEPING = defineMeta({
     dismissedPaydays: { elements: Schema.String, scope: "synced" },
     dismissedSubscriptions: { elements: Schema.String, scope: "synced" },
     notificationDebts: { elements: NotificationDebt, scope: "device" },
+    // When this ledger was put into its account on purpose, by adopting it or restoring a backup. An account that was
+    // erased before that takes the older rows, instead of refusing them as leftovers.
+    broughtAt: { default: null, schema: NumberText, scope: "device" },
+    // The erase whose clean up is still owed, beside the photo files, which go one by one.
+    eraseResidue: { default: 0, schema: NumberText, scope: "device" },
+    // Photo files an erase left without a row.
+    erasedPhotos: { elements: Schema.String, scope: "device" },
+    // `erasedSeen` on this phone's own clock, which is what its captures are dated by.
+    erasedHere: { default: 0, schema: NumberText, scope: "device" },
+    // The last erase of the account this device has heard of, on the server's clock.
+    erasedSeen: { default: 0, schema: NumberText, scope: "device" },
+    // The last erase of everything asked for here, on this phone's own clock.
+    wipedAt: { default: 0, schema: NumberText, scope: "device" },
     enrichmentOutbox: { elements: Schema.String, scope: "device" },
     favouriteCurrencies: { default: [], schema: FavouriteCurrenciesText, scope: "device" },
     firstLaunch: { default: false, schema: BoolText, scope: "device" },
@@ -217,6 +230,8 @@ const BOOKKEEPING = defineMeta({
         elements: Schema.Struct({
             askedAt: Schema.Finite,
             before: Schema.NullOr(Schema.Finite),
+            /** While what is not a chat is still to erase too, which no pull may run before. */
+            everything: Schema.optional(Schema.Boolean),
             guestId: Schema.optional(Schema.String),
             userId: Schema.String,
         }),

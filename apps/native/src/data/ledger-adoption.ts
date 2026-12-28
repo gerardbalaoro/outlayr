@@ -1,16 +1,20 @@
-import { count, gt, isNotNull, isNull, or } from "drizzle-orm";
+import { count, eq, gt, isNotNull, isNull, or } from "drizzle-orm";
+import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import type { Database } from "@/db/client";
-import { accounts, budgets, categories, mainBudget, transactions, transfers } from "@/db/schema";
+import { accounts, budgets, categories, mainBudget, profiles, transactions, transfers } from "@/db/schema";
 import type { AdoptionActions } from "@/domain/ledger-adoption";
 import { RESUME_ADOPTION } from "@/domain/ledger-adoption";
+import { activeProfileId } from "@/lib/active-profile";
 
 import type { accountLedgerState, discardAccountLedger, replaceLocalFromAccount } from "./adoption-engine-core";
 import { Meta } from "./app-meta-core";
 import { SEEDED_CATEGORY_NAMES } from "./categories-core";
+import { profileRegistry } from "./profile-registry";
 import {
+    awaitedMaker,
     enableSyncForAccount,
     enqueueAllForSync,
     getSyncAccountSubject,
@@ -46,7 +50,7 @@ const SEEDED_CATEGORY_COUNT = SEEDED_CATEGORY_NAMES.expense.length + SEEDED_CATE
 export interface AdoptionEngine {
     accountLedger: () => ReturnType<typeof accountLedgerState>;
     discardAccountLedger: () => ReturnType<typeof discardAccountLedger>;
-    replaceFromAccount: () => ReturnType<typeof replaceLocalFromAccount>;
+    replaceFromAccount: (accountId?: string) => ReturnType<typeof replaceLocalFromAccount>;
 }
 
 // Tombstones count as content: a row deleted offline is a decision this device made. `seedCategories` stamps every
@@ -92,14 +96,6 @@ export const belongsToAnotherAccount = Effect.fn("LedgerAdoption.belongsToAnothe
         return names.some((name) => name !== null && name !== accountId);
     }
 );
-
-/** Whom this phone made the open profile for, until that account is confirmed. Null for any other ledger. */
-export const awaitedMaker = Effect.fn("LedgerAdoption.awaitedMaker")(function* awaitedMaker(db: Database) {
-    if (!(yield* Meta.get(db, "profileMadeHere")) || (yield* adoptedAccount(db)) !== null) {
-        return null;
-    }
-    return yield* getSyncAccountSubject(db);
-});
 
 export const markAdopted = Effect.fn("LedgerAdoption.markAdopted")(function* markAdopted(
     db: Database,
@@ -148,7 +144,7 @@ export const runAdoption = Effect.fn("LedgerAdoption.runAdoption")(function* run
             yield* engine.discardAccountLedger();
         }
         if (actions.wipeLocal) {
-            yield* engine.replaceFromAccount();
+            yield* engine.replaceFromAccount(accountId);
         }
     }
 
@@ -167,6 +163,23 @@ export const runAdoption = Effect.fn("LedgerAdoption.runAdoption")(function* run
     return enabledForAttempt;
 });
 
+/**
+ * Whether what is here was here before this account. A profile it made without a connection is its own, however late it
+ * gets to the server, so what it erased meanwhile stays erased there too.
+ */
+const isBrought = Effect.fn("LedgerAdoption.isBrought")(function* isBrought(db: Database, accountId: string) {
+    // Personal can be confirmed after a profile already made for the account, and then that one looks older.
+    if ((yield* adoptedAccount(db)) === accountId || (yield* awaitedMaker(db)) === accountId) {
+        return false;
+    }
+    const profileId = activeProfileId();
+    if (profileId === undefined || (yield* adoptedAccount(profileRegistry())) !== accountId) {
+        return true;
+    }
+    const [row] = yield* query(() => profileRegistry().select().from(profiles).where(eq(profiles.id, profileId)));
+    return row === undefined || row.dateCreated.getTime() <= ((yield* Meta.get(profileRegistry(), "broughtAt")) ?? 0);
+});
+
 export const completeAdoption = Effect.fn("LedgerAdoption.completeAdoption")(function* completeAdoption(
     db: Database,
     engine: AdoptionEngine | null,
@@ -174,6 +187,9 @@ export const completeAdoption = Effect.fn("LedgerAdoption.completeAdoption")(fun
     accountId: string,
     persistMarker: (target: Database, subject: string) => ReturnType<typeof markAdopted> = markAdopted
 ) {
+    if (yield* isBrought(db, accountId)) {
+        yield* Meta.set(db, "broughtAt", yield* Clock.currentTimeMillis);
+    }
     const enabledForAttempt = yield* runAdoption(db, engine, actions, accountId);
     yield* persistMarker(db, accountId).pipe(
         Effect.tapError(() => (enabledForAttempt ? resetSyncForAccountSwitch(db) : Effect.void))
