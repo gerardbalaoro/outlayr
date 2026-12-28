@@ -134,7 +134,7 @@ export const accountsRepo = {
 
     create: Effect.fn("Accounts.create")(function* create(db: Database, input: AccountInput) {
         const now = yield* DateTime.nowAsDate;
-        const id = newId();
+        const id = newId("accounts");
         const initialBalance = input.initialBalance ?? 0;
         const initialBalanceDate = input.initialBalanceDate ?? now;
         const initialBalanceUsd = yield* frozenUsdAmount(db, initialBalance, input.currency, initialBalanceDate);
@@ -224,6 +224,33 @@ export const accountsRepo = {
             }),
             (cause) => new AccountsError({ cause, operation: "delete" })
         );
+    }),
+
+    /** False when it is no longer the plain account it was, which one write has to check and change. */
+    dress: Effect.fn("Accounts.dress")(function* dress(
+        db: Database,
+        { id, name }: Pick<Account, "id" | "name">,
+        logo: Pick<AccountInput, "imageColor" | "imageUri">
+    ) {
+        const dressed = yield* query("update", () =>
+            db
+                .update(accounts)
+                .set({ ...logo, updatedAt: new Date() })
+                .where(
+                    and(
+                        eq(accounts.id, id),
+                        eq(accounts.name, name),
+                        isNull(accounts.deletedAt),
+                        isNull(accounts.customColor),
+                        isNull(accounts.emoji),
+                        isNull(accounts.icon),
+                        isNull(accounts.imageKey),
+                        isNull(accounts.imageUri)
+                    )
+                )
+                .returning({ id: accounts.id })
+        );
+        return dressed.length > 0;
     }),
 
     /** An adjustment is an outside move, so it moves the balance without counting as spending or income. */

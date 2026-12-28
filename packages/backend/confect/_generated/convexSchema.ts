@@ -26,6 +26,7 @@ import enrichmentJobsTable from "./tables/enrichmentJobs";
 import exchangeRatesTable from "./tables/exchangeRates";
 import featureRequestsTable from "./tables/featureRequests";
 import groundedSpendTable from "./tables/groundedSpend";
+import guestLinksTable from "./tables/guestLinks";
 import inboundWritesTable from "./tables/inboundWrites";
 import installmentAllocationsTable from "./tables/installmentAllocations";
 import installmentPlansTable from "./tables/installmentPlans";
@@ -38,6 +39,14 @@ import mcpCreateRequestsTable from "./tables/mcpCreateRequests";
 import merchantKnowledgeTable from "./tables/merchantKnowledge";
 import merchantRulesTable from "./tables/merchantRules";
 import openStatsTable from "./tables/openStats";
+import oriChatChangesTable from "./tables/oriChatChanges";
+import oriChatDrainsTable from "./tables/oriChatDrains";
+import oriChatRowsTable from "./tables/oriChatRows";
+import oriChatRunsTable from "./tables/oriChatRuns";
+import oriChatsTable from "./tables/oriChats";
+import oriStreamChunksTable from "./tables/oriStreamChunks";
+import oriStreamErasuresTable from "./tables/oriStreamErasures";
+import oriStreamRunsTable from "./tables/oriStreamRuns";
 import outboundEmailsTable from "./tables/outboundEmails";
 import outsideMovesTable from "./tables/outsideMoves";
 import outsidePaymentsTable from "./tables/outsidePayments";
@@ -108,6 +117,7 @@ export default defineSchema_({
   exchangeRates: Table_.tableDefinition(exchangeRatesTable),
   featureRequests: Table_.tableDefinition(featureRequestsTable),
   groundedSpend: Table_.tableDefinition(groundedSpendTable),
+  guestLinks: Table_.tableDefinition(guestLinksTable),
   inboundWrites: Table_.tableDefinition(inboundWritesTable),
   installmentAllocations: Table_.tableDefinition(installmentAllocationsTable),
   installmentPlans: Table_.tableDefinition(installmentPlansTable),
@@ -120,6 +130,14 @@ export default defineSchema_({
   merchantKnowledge: Table_.tableDefinition(merchantKnowledgeTable),
   merchantRules: Table_.tableDefinition(merchantRulesTable),
   openStats: Table_.tableDefinition(openStatsTable),
+  oriChatChanges: Table_.tableDefinition(oriChatChangesTable),
+  oriChatDrains: Table_.tableDefinition(oriChatDrainsTable),
+  oriChatRows: Table_.tableDefinition(oriChatRowsTable),
+  oriChatRuns: Table_.tableDefinition(oriChatRunsTable),
+  oriChats: Table_.tableDefinition(oriChatsTable),
+  oriStreamChunks: Table_.tableDefinition(oriStreamChunksTable),
+  oriStreamErasures: Table_.tableDefinition(oriStreamErasuresTable),
+  oriStreamRuns: Table_.tableDefinition(oriStreamRunsTable),
   outboundEmails: Table_.tableDefinition(outboundEmailsTable),
   outsideMoves: Table_.tableDefinition(outsideMovesTable),
   outsidePayments: Table_.tableDefinition(outsidePaymentsTable),

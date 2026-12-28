@@ -66,6 +66,8 @@ import { useHaptics } from "@/lib/use-haptics";
 import { useScreenSize, useTablet, useWideScreen } from "@/navigation/screen-frame";
 import { voidAppFlowCommand } from "@/state/entry-commands";
 import { moveEntryToProfile } from "@/state/entry-move";
+import { exchangeHref } from "@/state/entry-params";
+import { useSeededChange } from "@/state/ori-outcomes";
 import { useAtomCommand } from "@/state/use-atom-command";
 import { glowFromEmoji } from "@/theme/glow";
 import { useColors } from "@/theme/use-colors";
@@ -209,6 +211,7 @@ export function TransactionForm(props: TransactionFormProps) {
     const nowMs = useNow();
     const { db, draftRef, mode, onDelete, onDirtyChange, onDone, onHandOff, rest, restore } = props;
     const { copyOf, initial: opened, seed } = entrySources(props);
+    const change = useSeededChange(seed?.ori);
     const keypad = props.mode === "create" ? props.keypad : undefined;
     const compact = keypad !== undefined && !keypad.expanded;
     const [initial, setInitial] = useState(opened);
@@ -341,6 +344,7 @@ export function TransactionForm(props: TransactionFormProps) {
             commit: {
                 attachments,
                 carry: (savedId) => lookup.carry(savedId, value, entry.currency),
+                change,
                 db,
                 draft: entry.draft,
                 fromEmptyLog: props.mode === "create" && props.fromEmptyLog,
@@ -984,27 +988,8 @@ export function TransactionForm(props: TransactionFormProps) {
             : undefined;
 
     const exchangeOffered = mode === "create" && !income && canExchange && onHandOff !== undefined;
-    const handOffExchange = (amountNumber: number, merchant: string) => {
-        const merchantNote = merchant.trim();
-        const held =
-            account !== null && account.currency === currency && toAccountKind(account.kind) !== "liability"
-                ? account
-                : null;
-        const href: Href = {
-            params: {
-                amount: amountNumber > 0 ? String(amountNumber) : undefined,
-                currency,
-                date: String(date.getTime()),
-                exchange: "1",
-                fromAccountId: held !== null && held.currency !== "VES" ? held.id : undefined,
-                note: merchantNote === "" ? undefined : merchantNote,
-                // A sale in bolívares names what arrived, so that account receives.
-                toAccountId: held !== null && held.currency === "VES" ? held.id : undefined,
-            },
-            pathname: "/transactions/transfers/create",
-        };
-        onHandOff?.(href);
-    };
+    const handOffExchange = (amountNumber: number, merchant: string) =>
+        onHandOff?.(exchangeHref({ account, amount: amountNumber, currency, date, merchant, ori: seed?.ori }));
 
     const pickAccount = (picked: Account | null, amountNumber: number, merchant: string) => {
         move.clear();

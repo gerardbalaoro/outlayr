@@ -210,6 +210,23 @@ const BOOKKEEPING = defineMeta({
     pdfImport: { default: null, schema: Schema.fromJsonString(FileImportRecord), scope: "device" },
     // Written in the same SQLite transaction as the row it records, so a replayed queue file never logs twice.
     pendingWriteLedger: { elements: PendingWriteLedgerEntry, scope: "device" },
+    // The guest last seen here, whose chats with Ori move to the account they sign in to.
+    oriGuest: { default: null, schema: Schema.String, scope: "device" },
+    // People who erased their chats with Ori, until the server did it. `before` is `askedAt` on the server's clock.
+    oriChatErasures: {
+        elements: Schema.Struct({
+            askedAt: Schema.Finite,
+            before: Schema.NullOr(Schema.Finite),
+            guestId: Schema.optional(Schema.String),
+            userId: Schema.String,
+        }),
+        scope: "device",
+    },
+    // Guests whose ledger was replaced by the account's. The server erases their chats when that account asks.
+    oriGuestRemovals: {
+        elements: Schema.Struct({ accountId: Schema.String, guestId: Schema.String }),
+        scope: "device",
+    },
     // Only the maker may push an empty profile, or a second phone's default overwrites its currency.
     profileMadeHere: { default: false, schema: BoolText, scope: "device" },
     recurrenceRepaired: { default: false, schema: BoolText, scope: "device" },

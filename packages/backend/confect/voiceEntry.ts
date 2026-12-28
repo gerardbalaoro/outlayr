@@ -283,7 +283,7 @@ function mentionsCurrency(sentence: string, code?: string): boolean {
 }
 
 /** A new transaction inside a plan, held to the same checks as one said alone. */
-function stepDraft(step: EntryStepOutput, context: LedgerContext): VoiceDraft | null {
+export function stepDraft(step: EntryStepOutput, context: LedgerContext): VoiceDraft | null {
     return step.kind === "entry"
         ? null
         : normalizeDraft(
@@ -292,12 +292,12 @@ function stepDraft(step: EntryStepOutput, context: LedgerContext): VoiceDraft | 
           );
 }
 
-/** Without the brand, which the model may leave out or word another way when it repeats a step. */
+/** Without the brand or company, which the model may leave out or word another way when it repeats a step. */
 function asSaid(step: PlanStep): PlanStep {
     if (step.do !== "account") {
         return step;
     }
-    const { brand: _, ...said } = step;
+    const { brand: _brand, company: _company, ...said } = step;
     return said;
 }
 
@@ -414,7 +414,7 @@ export function partialDraft(
     return proposed.draft === null ? null : proposed;
 }
 
-interface EarlierTurn {
+export interface EarlierTurn {
     asked?: VoiceQuestion | undefined;
     planned?: readonly PlanStep[] | undefined;
     previous: { draft: VoiceDraft; said: string } | null;
@@ -634,6 +634,8 @@ export const beginTurn = Effect.fn("VoiceEntry.beginTurn")(function* beginTurn(
         readonly after?: number | undefined;
         readonly card?: number | undefined;
         readonly context: string;
+        /** The words go to a chat, where the reply that is stored settles the capture. This turn never does. */
+        readonly inChat?: boolean | undefined;
         readonly mode: "preview" | "final" | "paid";
         readonly captureAttemptId?: string | undefined;
         readonly said: string;
@@ -653,8 +655,9 @@ export const beginTurn = Effect.fn("VoiceEntry.beginTurn")(function* beginTurn(
     if (mode !== "paid" && credit === null) {
         return null;
     }
-    const captureAttemptId = turn.captureAttemptId ?? credit?.attemptId;
-    const previews = credit?.previews ?? 0;
+    const { attemptId, previews = 0 } = credit ?? {};
+    const reserved = turn.captureAttemptId ?? attemptId;
+    const captureAttemptId = turn.inChat ? undefined : reserved;
     const takeId = turn.takeId ?? (previews > 0 ? credit?._id : undefined);
     const existing =
         takeId === undefined
@@ -688,7 +691,8 @@ export const beginTurn = Effect.fn("VoiceEntry.beginTurn")(function* beginTurn(
         if (!provisional) {
             yield* commitPreview(ctx, existing, said, captureAttemptId);
         }
-        return { attempt: existing.attempt ?? 0, order: existing.order, previous: null, reuse, turnId: existing._id };
+        const { _id: turnId, order } = existing;
+        return { attempt: existing.attempt ?? 0, order, previous: null, reserved, reuse, turnId };
     }
     const attempt = (existing?.attempt ?? 0) + 1;
     const order = existing?.order ?? (yield* nextOrder(db, thread._id));
@@ -698,7 +702,7 @@ export const beginTurn = Effect.fn("VoiceEntry.beginTurn")(function* beginTurn(
         yield* Effect.promise(() => db.replace(existing._id, data));
     }
     const turnId = existing?._id ?? (yield* Effect.promise(() => db.insert("voiceTurns", data)));
-    return { attempt, order, ...earlier, reuse: false, turnId };
+    return { attempt, order, ...earlier, reserved, reuse: false, turnId };
 });
 
 export const clearStreamCredits = Effect.fn("VoiceEntry.clearStreamCredits")(function* clearStreamCredits(

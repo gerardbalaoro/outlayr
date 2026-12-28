@@ -36,6 +36,8 @@ import { isSharedLedger } from "@/lib/joined-profiles";
 import { appRuntime } from "@/lib/runtime";
 
 import { createRuntimeCommand } from "./atom-command";
+import { askErasure, whoErases } from "./ori-erasures";
+import { leavingGuest, settleOutcomesSoon } from "./ori-outcomes";
 import { leaveForPersonal } from "./profiles-commands";
 
 export const finishFirstRunCommand = createRuntimeCommand(appRuntime, {
@@ -67,13 +69,29 @@ export const requireOwnLedger = Effect.fn("Lifecycle.requireOwnLedger")(function
 });
 
 export const eraseDataCommand = createRuntimeCommand(appRuntime, {
-    execute: Effect.fn("Lifecycle.eraseData")(function* erase(input: {
+    execute: Effect.fn("Lifecycle.eraseData")(function* erase({
+        billingId,
+        db,
+        residue,
+        scope,
+    }: {
+        billingId: string | null;
         db: Database;
         residue: Parameters<typeof eraseData>[2];
         scope: Parameters<typeof eraseData>[1];
     }) {
         yield* requireOwnLedger();
-        yield* eraseData(input.db, input.scope, input.residue, deviceHasProfiles());
+        const erased = eraseData(db, scope, residue, deviceHasProfiles());
+        if (scope !== "everything") {
+            yield* erased;
+            return;
+        }
+        // Asked for first: an app closed in between would leave the chats, and nobody would know.
+        const userId = yield* whoErases(db, billingId);
+        if (userId !== null) {
+            yield* askErasure(userId);
+        }
+        yield* erased.pipe(Effect.ensuring(settleOutcomesSoon(db)));
     }),
     label: "lifecycle:erase-data",
 });
@@ -184,13 +202,18 @@ export const reconcileAdoption = Effect.fn("Adoption.reconcile")(function* recon
             yield* yieldUnedited(db);
         }
         yield* completeAdoption(db, engine, actions, accountId);
+        yield* settleOutcomesSoon(db);
     }
     return "settled";
 });
 
 export const completeAdoptionCommand = createRuntimeCommand(appRuntime, {
-    execute: (input: { accountId: string; actions: AdoptionActions; db: Database }) =>
-        completeAdoption(input.db, adoptionEngine(input.db), input.actions, input.accountId),
+    execute: ({ accountId, actions, db }: { accountId: string; actions: AdoptionActions; db: Database }) => {
+        const adopt = completeAdoption(db, adoptionEngine(db), actions, accountId);
+        return (actions.wipeLocal ? leavingGuest(db, accountId, adopt) : adopt).pipe(
+            Effect.andThen(settleOutcomesSoon(db))
+        );
+    },
     label: "adoption:complete",
 });
 

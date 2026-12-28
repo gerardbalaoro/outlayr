@@ -21,6 +21,7 @@ import {
     BackgroundProgramMount,
     EnrichmentSyncMount,
     JoinedProfilesMount,
+    OriOutcomesMount,
     PhotoSyncMount,
 } from "./background-work-mount";
 import { useOnboardingSettled } from "./onboarding";
@@ -93,6 +94,7 @@ export function BackgroundWork() {
     return (
         <>
             <BackgroundProgramMount db={db} />
+            <OriOutcomesMount db={db} />
             {onboarded ? <ShortReminderMount db={db} /> : null}
             {enrichmentOn ? <EnrichmentSyncMount db={db} /> : null}
             {cloudAuthenticated && accountId !== null ? <JoinedProfilesMount /> : null}
