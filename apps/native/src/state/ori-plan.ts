@@ -6,8 +6,9 @@ import * as Schema from "effect/Schema";
 
 import { cardFeeFor } from "@/data/card-fees-core";
 import { NO_PENDING_DELETES } from "@/data/deletion-plan";
-import { captureEntrySaved } from "@/data/entry-filed-core";
+import { captureEntrySaved, captureInstallmentPlanSaved } from "@/data/entry-filed-core";
 import { expenseSharesOf, writeShares } from "@/data/expense-shares-core";
+import { installmentsRepo } from "@/data/installments-core";
 import { readOriPlanLedger } from "@/data/ori-plan-ledger";
 import { backfillRecurring } from "@/data/recurrence-backfill";
 import { getTransactionById, transactionsRepo } from "@/data/transactions-core";
@@ -51,7 +52,7 @@ function rateFor(row: Transaction, patch: OriPatch): Pick<TransactionInput, "exc
 }
 
 /** The row as it stands with only the patch on top: whatever a sentence cannot say has to survive it. */
-function editedInput(db: Database, row: Transaction, patch: OriPatch): TransactionInput {
+export function editedInput(db: Database, row: Transaction, patch: OriPatch): TransactionInput {
     const fee = cardFeeFor(db, row.id);
     const input: TransactionInput = {
         accountId: patch.accountId ?? row.accountId,
@@ -91,14 +92,14 @@ export const editEntry = Effect.fn("OriPlan.editEntry")(function* editEntry(
         return yield* new OriPlanStale();
     }
     const shares = expenseSharesOf(db, id);
-    yield* transactionsRepo.update(
+    const planMoved = yield* installmentsRepo.updatePurchase(
         db,
         id,
         { ...editedInput(db, row, patch), ...(anchorDay !== undefined && { recurringAnchorDay: anchorDay }) },
         // The loans carry the entry's own date, account and name.
         shares.length === 0 ? {} : { inSameTransaction: () => writeShares(db, id, shares) }
     );
-    return row.income;
+    return { income: row.income, planMoved };
 });
 
 const editTransfer = Effect.fn("OriPlan.editTransfer")(function* editTransfer(
@@ -172,8 +173,13 @@ const carryOut = Effect.fn("OriPlan.carryOut")(function* carryOut(db: Database, 
             yield* editTransfer(db, item.id, write.patch);
             return nothing;
         }
-        const income = yield* editEntry(db, item.id, write.patch);
-        return Effect.sync(() => captureEntrySaved({ income, mode: "edit", source: "voice" }));
+        const { income, planMoved } = yield* editEntry(db, item.id, write.patch);
+        return Effect.sync(() => {
+            captureEntrySaved({ income, mode: "edit", source: "voice" });
+            if (planMoved) {
+                captureInstallmentPlanSaved({ mode: "edit", source: "entry" });
+            }
+        });
     }
     yield* item.kind === "transfer" ? transfersRepo.softDelete(db, item.id) : transactionsRepo.remove(db, item.id);
     return Effect.sync(() => {
@@ -244,6 +250,9 @@ export const saveOriPlan = Effect.fn("OriPlan.save")(function* saveOriPlan(
     );
     yield* logged("Failed to finish saving a plan")(Effect.all(after, { discard: true }));
     yield* Effect.forkDetach(logged("Subscription reminder sync failed")(syncSubscriptionReminders(db)));
+    if (changes.some(({ table }) => table === "installments")) {
+        yield* Effect.sync(() => rearmInstallmentReminders(db));
+    }
     return { changes, settings } satisfies SavedPlan;
 });
 
@@ -253,8 +262,9 @@ export const undoOriPlan = Effect.fn("OriPlan.undo")(function* undoOriPlan(
 ) {
     yield* undoLedgerChange(db, changes);
     yield* undoSettings(db, settings);
-    // A payment taken back is due again, and so is what an account brought back owes.
-    if (changes.some(({ table }) => table === "transfers" || table === "accounts")) {
+    // A payment taken back is due again, and so is what an account brought back owes. A price taken back moves the
+    // rest.
+    if (changes.some(({ table }) => table === "transfers" || table === "accounts" || table === "installments")) {
         yield* Effect.sync(() => rearmInstallmentReminders(db));
     }
 });

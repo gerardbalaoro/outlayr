@@ -16,9 +16,10 @@ import { attachmentsRepo } from "@/data/attachments-core";
 import type { AttachmentDraft } from "@/data/attachments-core";
 import { ensureCategoryByName, getCategoryById } from "@/data/categories-core";
 import { queueEnrichment } from "@/data/enrichment-queue-core";
-import { captureEntrySaved, usualCardFee } from "@/data/entry-filed-core";
+import { captureEntrySaved, captureInstallmentPlanSaved, usualCardFee } from "@/data/entry-filed-core";
 import { ExpenseSharesError, writeShares } from "@/data/expense-shares-core";
 import type { ExpenseShare } from "@/data/expense-shares-core";
+import { installmentsRepo } from "@/data/installments-core";
 import { backfillRecurring } from "@/data/recurrence-backfill";
 import { readRemoteEnrichment } from "@/data/settings-core";
 import { splitsRepo } from "@/data/splits-core";
@@ -37,6 +38,7 @@ import { syncSubscriptionReminders } from "@/lib/subscription-reminder-sync";
 
 import { logged } from "./entry-save";
 import { recordTipsStart } from "./short-flow-commands";
+import { rearmInstallmentReminders } from "./surfaces-commands";
 
 export class PendingCategoryError extends Schema.TaggedError<PendingCategoryError>()("PendingCategoryError", {
     cause: Schema.Defect(),
@@ -96,7 +98,13 @@ export interface EntryCommit<E = never> {
     shares?: readonly ExpenseShare[];
     source: "form" | "onboarding" | "scan" | "voice";
     splits?: { allocations: readonly Allocation[]; decimals: number };
-    tags?: { pendingNames: readonly string[]; tagIds: readonly string[] };
+    tags?: TagPicks;
+}
+
+/** Tags chosen for an entry: the ones that exist, and names a lookup suggested that are created on save. */
+export interface TagPicks {
+    pendingNames: readonly string[];
+    tagIds: readonly string[];
 }
 
 function rememberedFee(db: Database, draft: EntryDraft, categoryId: string | null): CardFeeInput | null {
@@ -200,11 +208,18 @@ const materializeTagIds = Effect.fn("EntryCommit.materializeTagIds")(function* m
     return materialized;
 });
 
+export const writeTagPicks = Effect.fn("EntryCommit.writeTagPicks")(function* writeTagPicks(
+    db: Database,
+    id: string,
+    { pendingNames, tagIds }: TagPicks
+) {
+    yield* tagsRepo.writeTagsFor(db, id, yield* materializeTagIds(db, tagIds, pendingNames));
+});
+
 const writeExtras = Effect.fn("EntryCommit.writeExtras")(function* writeExtras<E>(commit: EntryCommit<E>, id: string) {
     const { db } = commit;
     if (commit.tags !== undefined) {
-        const tagIds = yield* materializeTagIds(db, commit.tags.tagIds, commit.tags.pendingNames);
-        yield* tagsRepo.writeTagsFor(db, id, tagIds);
+        yield* writeTagPicks(db, id, commit.tags);
     }
     if (commit.splits !== undefined) {
         yield* splitsRepo.writeSplit(db, id, commit.draft.amount, commit.splits.allocations, commit.splits.decimals);
@@ -231,7 +246,10 @@ export const writeEntry = Effect.fn("EntryCommit.write")(function* writeEntry<E>
         return yield* ordering;
     }
     if (initial !== undefined) {
-        yield* transactionsRepo.update(db, initial.id, entry, { inSameTransaction });
+        if (yield* installmentsRepo.updatePurchase(db, initial.id, entry, { inSameTransaction })) {
+            rearmInstallmentReminders(db);
+            captureInstallmentPlanSaved({ mode: "edit", source: "entry" });
+        }
         return initial.id;
     }
     return yield* transactionsRepo.create(db, entry, { inSameTransaction });
