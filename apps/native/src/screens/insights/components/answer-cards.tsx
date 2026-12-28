@@ -13,6 +13,7 @@ import { useLedgerZone } from "@/data/ledger-zone";
 import type { SubscriptionDetail } from "@/data/use-insights-answers";
 import { useValuation } from "@/data/use-valuation";
 import type { Database } from "@/db/client";
+import { asCounted } from "@/domain/counted-row";
 import { formatSentenceDate, monthAbbrevTitle } from "@/domain/dates";
 import { windowShortLabel, windowStart } from "@/domain/insights";
 import type { CategoryMeta, InsightsCalendar, InsightsPeriod } from "@/domain/insights";
@@ -61,17 +62,21 @@ function OverLimitCard({
     const { language } = useLanguage();
     const router = useRouter();
     const { displayCurrency, rates } = useValuation(context.db);
-    const rows = useBudgetContributions(
-        context.db,
-        card.categoryId,
-        context.window.start,
-        windowEndMs(context.window, context.nowMs)
+    const lastMs = windowEndMs(context.window, context.nowMs);
+    const rows = useBudgetContributions(context.db, card.categoryId, context.window.start, lastMs);
+    const values = valueDatedRowsIn(
+        rows.map((row) => asCounted(row, displayCurrency)),
+        displayCurrency,
+        rates
     );
-    const valued = valueDatedRowsIn(rows, displayCurrency, rates);
-    const sizes = valued.map((value) => value ?? -Infinity);
-    const biggest = sizes.indexOf(Math.max(...sizes));
-    const row = rows[biggest];
-    const biggestValue = valued[biggest] ?? null;
+    let biggest: { amount: number; date: Date; note: string } | null = null;
+    for (const [index, row] of rows.entries()) {
+        const value = values[index] ?? null;
+        if (value === null || (biggest !== null && value <= biggest.amount)) {
+            continue;
+        }
+        biggest = { amount: value, date: row.date, note: row.note };
+    }
     const budgetId = context.budgetIds.get(card.categoryId);
 
     const now = new Date(context.nowMs);
@@ -83,15 +88,11 @@ function OverLimitCard({
     });
 
     let evidence: string | undefined;
-    if (row) {
-        const named = row.note.trim();
-        const amount =
-            biggestValue === null
-                ? money.amount(row.amount, row.currency ?? displayCurrency)
-                : money.exact(biggestValue);
+    if (biggest) {
+        const named = biggest.note.trim();
         evidence = t(named ? "insights.answers.limit.evidence" : "insights.answers.limit.evidenceUnnamed", {
-            amount,
-            date: formatSentenceDate(row.date, language, context.calendar.zone),
+            amount: money.exact(biggest.amount),
+            date: formatSentenceDate(biggest.date, language, context.calendar.zone),
             name: named,
             spent: money.exact(card.spent),
         });

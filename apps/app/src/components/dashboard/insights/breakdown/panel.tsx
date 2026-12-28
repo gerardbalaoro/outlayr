@@ -3,6 +3,7 @@ import { Link } from "@tanstack/react-router";
 import { useIntlayer } from "react-intlayer";
 
 import { useCategoryName } from "@/components/dashboard/home/format";
+import { useInstallmentLabel } from "@/components/dashboard/installments/row-label";
 import { useDashboard } from "@/components/dashboard/shell/dashboard";
 import { NO_TAG } from "@/components/dashboard/transactions/options";
 import { Button } from "@/components/ui/button";
@@ -92,6 +93,7 @@ function BreakdownEvidence({ color, dimension, metric, row, span }: BreakdownEvi
     const { filters, ledger } = useDashboard();
     const tags = useTagBooks();
     const categoryName = useCategoryName();
+    const installmentLabel = useInstallmentLabel();
     const copy = useIntlayer("dashboard-insights-breakdown");
     const fmt = useInsightsFormat(ledger);
     const { accounts, category } = filters;
@@ -116,15 +118,15 @@ function BreakdownEvidence({ color, dimension, metric, row, span }: BreakdownEvi
         const top = ledger.categories.get(entry.topId);
         return top ? categoryName(top) : copy.table.untagged.value;
     };
-    const merchantTotals = new Map<string, { id: string; ids: Set<string>; name: string; total: number }>();
+    const merchantTotals = new Map<string, { id: string; keys: Set<string>; name: string; total: number }>();
     for (const { row: entry, value } of flows) {
         const name = entryNameOf(entry);
         const known = merchantTotals.get(name);
         if (known === undefined) {
-            merchantTotals.set(name, { id: name, ids: new Set([entry.id]), name, total: value });
+            merchantTotals.set(name, { id: name, keys: new Set([entry.key]), name, total: value });
         } else {
             known.total += value;
-            known.ids.add(entry.id);
+            known.keys.add(entry.key);
         }
     }
     const rankedMerchants = [...merchantTotals.values()]
@@ -133,7 +135,7 @@ function BreakdownEvidence({ color, dimension, metric, row, span }: BreakdownEvi
     const merchantMax = Math.max(...rankedMerchants.map((merchant) => Math.abs(merchant.total)), 0);
     const merchants = rankedMerchants.map((merchant) => ({
         amount: amount(merchant.total),
-        count: merchant.ids.size,
+        count: merchant.keys.size,
         id: merchant.id,
         name: merchant.name,
         width: merchantMax === 0 ? 0 : Math.abs(merchant.total) / merchantMax,
@@ -147,7 +149,8 @@ function BreakdownEvidence({ color, dimension, metric, row, span }: BreakdownEvi
                 account,
                 amount: metric === "net" ? fmt.entrySigned(entry, entry.income ? 1 : -1) : fmt.entry(entry),
                 day: entry.day,
-                id: entry.id,
+                installment: entry.installment,
+                key: entry.key,
                 name: entryNameOf(entry),
             };
         });
@@ -224,8 +227,8 @@ function BreakdownEvidence({ color, dimension, metric, row, span }: BreakdownEvi
                     <ul className="m-0 mt-1 list-none p-0">
                         {entries.map((entry) => (
                             <li
-                                className="border-app-rule text-app-label flex min-h-11 items-center gap-3 border-b last:border-b-0"
-                                key={entry.id}
+                                className="border-app-rule text-app-label relative flex min-h-11 items-center gap-3 border-b last:border-b-0"
+                                key={entry.key}
                             >
                                 <span
                                     aria-hidden
@@ -233,10 +236,22 @@ function BreakdownEvidence({ color, dimension, metric, row, span }: BreakdownEvi
                                     style={{ background: color }}
                                 />
                                 <span className="min-w-0 flex-1">
-                                    <span className="block truncate font-medium">{entry.name}</span>
+                                    {entry.installment ? (
+                                        <Link
+                                            className="focus-visible:outline-app-tint block truncate font-medium outline-none after:absolute after:inset-0 focus-visible:outline-2 focus-visible:outline-offset-2"
+                                            params={{ planId: entry.installment.planId }}
+                                            to="/installments/$planId"
+                                            viewTransition={viewTransition("push-left")}
+                                        >
+                                            {entry.name}
+                                        </Link>
+                                    ) : (
+                                        <span className="block truncate font-medium">{entry.name}</span>
+                                    )}
                                     <span className="text-muted-foreground text-app-caption block truncate">
                                         {fmt.date(entry.day)}
                                         {entry.account === "" ? "" : ` · ${entry.account}`}
+                                        {entry.installment ? ` · ${installmentLabel(entry.installment)}` : ""}
                                     </span>
                                 </span>
                                 <span className={`${FIGURE} shrink-0 whitespace-nowrap`}>{entry.amount}</span>

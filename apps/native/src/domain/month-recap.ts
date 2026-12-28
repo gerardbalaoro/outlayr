@@ -1,6 +1,7 @@
 import { decimalsFor } from "@outlayr/money/currency";
+import { countedLedger, countedParts } from "@outlayr/money/installments-by-month";
+import type { SchedulesByPurchase } from "@outlayr/money/installments-by-month";
 import { roundMoney } from "@outlayr/money/round";
-import { valuedByPart } from "@outlayr/money/split";
 import type { PartsByEntry } from "@outlayr/money/split";
 import { valueDatedRowsIn } from "@outlayr/money/valuation";
 import type { DatedValuable, RateTable } from "@outlayr/money/valuation";
@@ -29,7 +30,9 @@ export interface RecapInput {
     month: Date;
     now: Date;
     parts: PartsByEntry;
+    /** Read from `readStart` of the month before, so older purchases are there for their installments. */
     rows: readonly RecapRow[];
+    schedules: SchedulesByPurchase;
     valuation: { displayCurrency: string; rates: RateTable };
 }
 
@@ -43,6 +46,8 @@ export interface MonthRecap {
     inflation: number | null;
     movers: CategoryMover[];
     priorSpent: number;
+    /** Nothing logged and nothing counted: an installment falling due counts without an entry. */
+    quiet: boolean;
     spent: number;
     spentAtTodayRate: number;
     spentChange: number | null;
@@ -57,6 +62,7 @@ export function monthRecap({
     now,
     parts,
     rows,
+    schedules,
     valuation,
     zone = DEVICE_ZONE,
 }: RecapInput): MonthRecap {
@@ -73,13 +79,13 @@ export function monthRecap({
         displayCurrency,
         rates
     );
-    // Only the category sums expand: entries, logged days and `spentAtTodayRate` stay one per entry.
-    const expanded = valuedByPart(rows, parts, displayCurrency, rates);
-    const exact = !expanded.some(
+    // Only spending is cut by category and installment: entries and logged days stay one per entry logged.
+    const { byCategory } = countedLedger(rows, { now }, { parts, schedules }, displayCurrency, rates);
+    const exact = !byCategory.some(
         (row) => row.unvalued && row.date.getTime() >= startMs && row.date.getTime() <= ref.getTime()
     );
-    const unvaluedIds = new Set(expanded.filter((row) => row.unvalued).map((row) => row.id));
-    const contributions: InsightsContribution[] = expanded.map((row) => ({
+    const unvaluedIds = new Set(byCategory.filter((row) => row.unvalued).map((row) => row.id));
+    const contributions: InsightsContribution[] = byCategory.map((row) => ({
         amount: row.amount,
         categoryId: row.categoryId,
         date: row.date,
@@ -103,19 +109,25 @@ export function monthRecap({
     let missingRate = false;
     let entries = 0;
     const loggedAt: number[] = [];
+    const inMonth = (date: Date) => date.getTime() >= startMs && date.getTime() <= ref.getTime();
     for (const [index, row] of rows.entries()) {
-        const at = row.date.getTime();
-        if (at < startMs || at > ref.getTime()) {
-            continue;
+        if (inMonth(row.date)) {
+            entries += 1;
+            loggedAt.push(row.date.getTime());
         }
-        entries += 1;
-        loggedAt.push(at);
         if (row.income) {
             continue;
         }
         const today = valuedToday[index] ?? null;
+        const whole = { amount: today ?? 0, categoryId: row.categoryId, date: row.date, id: row.id };
+        const due = countedParts(whole, [whole], schedules.get(row.id), displayCurrency).filter(({ date }) =>
+            inMonth(date)
+        );
+        if (due.length === 0) {
+            continue;
+        }
         missingRate ||= unvaluedIds.has(row.id) || today === null;
-        spentAtTodayRate += today ?? 0;
+        spentAtTodayRate = due.reduce((sum, { amount }) => sum + amount, spentAtTodayRate);
         foreign ||= row.currency !== null && row.currency !== displayCurrency;
     }
 
@@ -125,6 +137,7 @@ export function monthRecap({
     for (const entry of aggregate.categories) {
         categoriesTotal += entry.amount;
     }
+    const quiet = entries === 0 && !byCategory.some((row) => !row.income && inMonth(row.date));
 
     return {
         days,
@@ -135,6 +148,7 @@ export function monthRecap({
         inflation: foreign && !missingRate ? roundMoney(spentAtTodayRate - aggregate.spent, decimals) : null,
         movers: categoryMovers(aggregate.categories, aggregate.priorCategories, categoriesTotal),
         priorSpent: aggregate.priorSpent,
+        quiet,
         spent: aggregate.spent,
         spentAtTodayRate: roundMoney(spentAtTodayRate, decimals),
         spentChange: aggregate.priorSpent > 0 ? (aggregate.spent - aggregate.priorSpent) / aggregate.priorSpent : null,

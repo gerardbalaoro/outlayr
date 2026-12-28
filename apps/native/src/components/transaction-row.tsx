@@ -3,6 +3,7 @@ import RefreshIcon from "@hugeicons-pro/core-stroke-rounded/RefreshIcon";
 import { HugeiconsIcon } from "@hugeicons/react-native";
 import { isFuture } from "@outlayr/money/calendar";
 import { utcDateString } from "@outlayr/money/dates";
+import type { InstallmentPosition } from "@outlayr/money/installments-by-month";
 import { isTransactionRateNeeded } from "@outlayr/money/rates";
 import { isExact } from "@outlayr/money/valuation";
 import type { RateTable } from "@outlayr/money/valuation";
@@ -21,6 +22,7 @@ import type { TransferLogRow, TransferMove } from "@/domain/transfer-log-rows";
 import { useAccessibilityTextSize } from "@/hooks/use-accessibility-text-size";
 import { useLanguage, useTranslation } from "@/i18n/context";
 import type { TranslateFn } from "@/i18n/context";
+import type { Language } from "@/i18n/languages";
 import { useColors } from "@/theme/use-colors";
 
 import { ActionMenu } from "./action-menu";
@@ -163,10 +165,10 @@ interface RowMetaProps {
     itemCount: number | undefined;
     rateNeeded: boolean;
     restated: boolean;
-    stacked: boolean;
     subtitle: string;
     title: string;
     unplaced: boolean;
+    wrapped: boolean;
 }
 
 function RowMeta({
@@ -178,10 +180,10 @@ function RowMeta({
     itemCount,
     rateNeeded,
     restated,
-    stacked,
     subtitle,
     title,
     unplaced,
+    wrapped,
 }: RowMetaProps) {
     const t = useTranslation();
     const colors = useColors();
@@ -200,7 +202,7 @@ function RowMeta({
                             compact ? COMPACT_ROW_TYPE.subtitle : ROW_TYPE.subtitle,
                             future ? "text-subtle" : "text-muted"
                         )}
-                        numberOfLines={stacked ? 2 : 1}
+                        numberOfLines={wrapped ? 2 : 1}
                     >
                         {shownSubtitle}
                     </Text>
@@ -270,6 +272,7 @@ export function rowFigure(transaction: RowTransaction, currency: string, isTrans
 export type RowTransaction = TransactionWithCategory & {
     details?: string | null;
     ends?: TransferLogRow["ends"];
+    installment?: InstallmentPosition | null;
     itemCount?: number;
     fees?: readonly { amount: number; currency: string | null; valued?: number | null }[];
     moved?: TransferMove;
@@ -339,6 +342,47 @@ function withGuessedCategory(
         return timeLabel;
     }
     return swapped ? `${categoryName}?` : `${categoryName}? · ${timeLabel}`;
+}
+
+function rowSubtitle({
+    dated,
+    future,
+    language,
+    swapTimeLabel,
+    t,
+    transaction,
+    upcomingLabel,
+    use24Hour,
+    zone,
+}: {
+    dated: boolean;
+    future: boolean;
+    language: Language;
+    swapTimeLabel: boolean;
+    t: TranslateFn;
+    transaction: RowTransaction;
+    upcomingLabel?: string;
+    use24Hour: boolean;
+    zone?: LedgerZone;
+}): string {
+    const date = new Date(transaction.date);
+    if (transaction.installment) {
+        const { of, sequence } = transaction.installment;
+        const position = t("installments.cuota", { count: of, index: sequence });
+        // Unbroken, so a narrow row wraps between the date and the installment.
+        const label = dated
+            ? `${formatChargeDate(date, undefined, language, zone)} · ${position.replaceAll(" ", "\u00A0")}`
+            : position;
+        return withGuessedCategory(label, transaction, false);
+    }
+    if (future) {
+        return upcomingLabel ?? formatUpcomingDate(date, language, zone);
+    }
+    if (dated) {
+        return withGuessedCategory(formatChargeDate(date, undefined, language, zone), transaction, false);
+    }
+    const timeLabel = swapTimeLabel ? (transaction.categoryName ?? "") : formatTime(date, use24Hour, language, zone);
+    return withGuessedCategory(timeLabel, transaction, swapTimeLabel);
 }
 
 interface RowBylineFacts {
@@ -453,11 +497,17 @@ export function TransactionRow({
             rates
         );
 
-    const timeLabel = swapTimeLabel ? (transaction.categoryName ?? "") : formatTime(date, use24Hour, language, zone);
-    const pastLabel = dated
-        ? withGuessedCategory(formatChargeDate(date, undefined, language, zone), transaction, false)
-        : withGuessedCategory(timeLabel, transaction, swapTimeLabel);
-    const subtitle = future ? (upcomingLabel ?? formatUpcomingDate(date, language, zone)) : pastLabel;
+    const subtitle = rowSubtitle({
+        dated,
+        future,
+        language,
+        swapTimeLabel,
+        t,
+        transaction,
+        upcomingLabel,
+        use24Hour,
+        zone,
+    });
     const byline = rowByline({
         author,
         figure: (value, figureCode) =>
@@ -529,10 +579,10 @@ export function TransactionRow({
                     itemCount={transaction.itemCount}
                     rateNeeded={rateNeeded}
                     restated={original !== null}
-                    stacked={stacked}
                     subtitle={byline}
                     title={transaction.note}
                     unplaced={unplaced}
+                    wrapped={stacked || transaction.installment != null}
                 />
             </View>
             {stacked ? null : amount}

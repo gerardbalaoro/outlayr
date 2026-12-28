@@ -1,6 +1,9 @@
 import type { Cursor } from "@confect/core";
 import { toAccountKind } from "@outlayr/money/account-kind";
 import { isUsdValued } from "@outlayr/money/currency";
+import { schedulesOf } from "@outlayr/money/installment-books";
+import { COUNTED_WHOLE, purchaseDaysBefore } from "@outlayr/money/installments-by-month";
+import type { SchedulesByPurchase } from "@outlayr/money/installments-by-month";
 import {
     accountBalances as accountBalancesFrom,
     budgetStatus as budgetStatusFrom,
@@ -342,6 +345,66 @@ const ledgerClock = Effect.fn("McpLedger.ledgerClock")(function* ledgerClock(use
     return { now, offsetAt: yield* zoneOffset(userId, now) };
 });
 
+/** The installments each purchase counts by; none while the person keeps purchases whole. */
+export const spendingSchedules = Effect.fn("McpLedger.spendingSchedules")(function* spendingSchedules(userId: string) {
+    if ((yield* setting(userId, "installmentsByMonth")) !== "true") {
+        return COUNTED_WHOLE;
+    }
+    const reader = yield* DatabaseReader;
+    const [accounts, installmentPlans, installments] = yield* Effect.all(
+        [
+            reader
+                .table(accountsTable)
+                .index("by_user_and_seq", (q) => q.eq("userId", userId))
+                .collect(),
+            reader
+                .table(installmentPlansTable)
+                .index("by_user_and_seq", (q) => q.eq("userId", userId))
+                .collect(),
+            reader
+                .table(installmentsTable)
+                .index("by_user_and_seq", (q) => q.eq("userId", userId))
+                .collect(),
+        ],
+        { concurrency: "unbounded" }
+    );
+    const transactions = yield* lookup(
+        (localId) =>
+            reader
+                .table(transactionsTable)
+                .get("by_user_and_localId", userId, localId)
+                .pipe(Effect.catchTags({ GetByIndexFailure: () => Effect.succeed(null) })),
+        installmentPlans.filter((plan) => plan.deletedAt === null).map((plan) => plan.transactionId)
+    );
+    return schedulesOf({ accounts, installmentPlans, installments, transactions }, true);
+});
+
+/** The older entries a read from `from` on needs for the installments due in it. */
+export const purchasesBefore = Effect.fn("McpLedger.purchasesBefore")(function* purchasesBefore(
+    userId: string,
+    from: number,
+    schedules: SchedulesByPurchase
+) {
+    const reader = yield* DatabaseReader;
+    const days = Number.isFinite(from) ? purchaseDaysBefore(from, schedules) : [];
+    const rows = yield* Effect.all(
+        days.map((day) =>
+            reader
+                .table(transactionsTable)
+                .index("by_user_and_deletedAt_and_date", (q) =>
+                    q
+                        .eq("userId", userId)
+                        .eq("deletedAt", null)
+                        .gte("date", day)
+                        .lt("date", Math.min(day + DAY_MS, from))
+                )
+                .collect()
+        ),
+        { concurrency: "unbounded" }
+    );
+    return rows.flat();
+});
+
 export const spendingSummaryOf = Effect.fn("McpLedger.spendingSummary")(function* spendingSummary(
     userId: string,
     { monthsAgo = 0 }: { readonly monthsAgo?: number | undefined } = {}
@@ -351,7 +414,9 @@ export const spendingSummaryOf = Effect.fn("McpLedger.spendingSummary")(function
     const firstDayOfMonth = Number(yield* setting(userId, "firstDayOfMonth")) || 1;
     const clock = yield* ledgerClock(userId);
     const window = monthWindow(clock.now, clock.offsetAt, firstDayOfMonth, Math.max(0, Math.trunc(monthsAgo)));
-    const [transactions, transactionSplits, categories, rates] = yield* Effect.all(
+    const schedules = yield* spendingSchedules(userId);
+    const from = utcDayStart(window.start);
+    const [recent, older, transactionSplits, categories, rates] = yield* Effect.all(
         [
             reader
                 .table(transactionsTable)
@@ -359,10 +424,11 @@ export const spendingSummaryOf = Effect.fn("McpLedger.spendingSummary")(function
                     q
                         .eq("userId", userId)
                         .eq("deletedAt", null)
-                        .gte("date", utcDayStart(window.start))
+                        .gte("date", from)
                         .lt("date", utcDayStart(window.end - 1) + DAY_MS)
                 )
                 .collect(),
+            purchasesBefore(userId, from, schedules),
             reader
                 .table(transactionSplitsTable)
                 .index("by_user_and_seq", (q) => q.eq("userId", userId))
@@ -375,8 +441,9 @@ export const spendingSummaryOf = Effect.fn("McpLedger.spendingSummary")(function
         ],
         { concurrency: "unbounded" }
     );
+    const transactions = [...older, ...recent];
     return spendingSummaryFrom(
-        { categories, transactionSplits, transactions },
+        { categories, schedules, transactionSplits, transactions },
         { currency, firstDayOfMonth, timeZone: null },
         rates,
         clock,
@@ -398,7 +465,9 @@ export const spendingTrendOf = Effect.fn("McpLedger.spendingTrend")(function* sp
     const count = trendMonths(months);
     const oldest = monthWindow(clock.now, clock.offsetAt, firstDayOfMonth, count - 1);
     const newest = monthWindow(clock.now, clock.offsetAt, firstDayOfMonth, 0);
-    const [transactions, transactionSplits, categories, rates] = yield* Effect.all(
+    const schedules = yield* spendingSchedules(userId);
+    const from = utcDayStart(oldest.start);
+    const [recent, older, transactionSplits, categories, rates] = yield* Effect.all(
         [
             reader
                 .table(transactionsTable)
@@ -406,10 +475,11 @@ export const spendingTrendOf = Effect.fn("McpLedger.spendingTrend")(function* sp
                     q
                         .eq("userId", userId)
                         .eq("deletedAt", null)
-                        .gte("date", utcDayStart(oldest.start))
+                        .gte("date", from)
                         .lt("date", utcDayStart(newest.end - 1) + DAY_MS)
                 )
                 .collect(),
+            purchasesBefore(userId, from, schedules),
             reader
                 .table(transactionSplitsTable)
                 .index("by_user_and_seq", (q) => q.eq("userId", userId))
@@ -422,6 +492,7 @@ export const spendingTrendOf = Effect.fn("McpLedger.spendingTrend")(function* sp
         ],
         { concurrency: "unbounded" }
     );
+    const transactions = [...older, ...recent];
     const scope =
         categoryId === undefined
             ? null
@@ -429,20 +500,21 @@ export const spendingTrendOf = Effect.fn("McpLedger.spendingTrend")(function* sp
                   categories.filter((row) => row.deletedAt === null),
                   categoryId
               );
-    const scoped =
-        scope === null
-            ? transactions
-            : rowsWithin(
-                  transactions,
-                  partsByEntry(transactionSplits),
-                  (row) => row.localId,
-                  (id) => id !== null && scope.has(id)
-              );
+    const within = scope === null ? undefined : (id: string | null) => id !== null && scope.has(id);
+    // By installment the scope applies after the cut. Otherwise it applies before the rates, as it always has.
+    const books =
+        schedules.size > 0
+            ? { transactionSplits, transactions, ...(within && { within }) }
+            : {
+                  transactionSplits: [],
+                  transactions: within
+                      ? rowsWithin(transactions, partsByEntry(transactionSplits), (row) => row.localId, within)
+                      : transactions,
+              };
     const monthsOf = [];
     for (let monthsAgo = count - 1; monthsAgo >= 0; monthsAgo -= 1) {
         const view = spendingSummaryFrom(
-            // `scoped` already holds only the parts in scope.
-            { categories, transactionSplits: [], transactions: scoped },
+            { categories, schedules, ...books },
             { currency, firstDayOfMonth, timeZone: null },
             rates,
             clock,
@@ -739,20 +811,22 @@ export const budgetStatusOf = Effect.fn("McpLedger.budgetStatus")(function* budg
     const main = mainBudget.find((row) => row.deletedAt === null) ?? null;
     const from = budgetReadFrom(budgets, main, clock.offsetAt, clock.now);
     const borrowed = limitQuotes([...mainBudget, ...budgets].filter((row) => row.deletedAt === null));
-    const [rates, transactions, transactionSplits] = yield* Effect.all(
+    // A repeated wall time can put the first matching expense on the previous UTC day.
+    const since = from === null ? null : from - DAY_MS;
+    const schedules = since === null ? COUNTED_WHOLE : yield* spendingSchedules(userId);
+    const [rates, recent, older, transactionSplits] = yield* Effect.all(
         [
             ratesIn(currency, ...borrowed),
-            from === null
+            since === null
                 ? Effect.succeed([])
                 : reader
                       .table(transactionsTable)
                       .index("by_user_and_deletedAt_and_date", (q) => {
                           const live = q.eq("userId", userId).eq("deletedAt", null);
-                          // A repeated wall time can put the first matching expense on the previous UTC day.
-                          const range = Number.isFinite(from) ? live.gte("date", from - DAY_MS) : live;
-                          return range.lte("date", clock.now);
+                          return (Number.isFinite(since) ? live.gte("date", since) : live).lte("date", clock.now);
                       })
                       .collect(),
+            since === null ? Effect.succeed([]) : purchasesBefore(userId, since, schedules),
             from === null
                 ? Effect.succeed([])
                 : reader
@@ -763,7 +837,14 @@ export const budgetStatusOf = Effect.fn("McpLedger.budgetStatus")(function* budg
         { concurrency: "unbounded" }
     );
     return budgetStatusFrom(
-        { budgets, categories, mainBudget, transactionSplits, transactions },
+        {
+            budgets,
+            categories,
+            mainBudget,
+            schedules,
+            transactionSplits,
+            transactions: [...older, ...recent],
+        },
         currency,
         borrowRates(rates, borrowed),
         clock

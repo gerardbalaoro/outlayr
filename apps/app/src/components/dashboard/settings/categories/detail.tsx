@@ -9,6 +9,7 @@ import { useIntlayer } from "react-intlayer";
 
 import { Empty } from "@/components/dashboard/home/empty";
 import { useDateFormat, usePeriodTitle } from "@/components/dashboard/home/format";
+import { useInstallmentLabel } from "@/components/dashboard/installments/row-label";
 import { useDashboard } from "@/components/dashboard/shell/dashboard";
 import { StatusBars } from "@/components/dashboard/shell/status-bars";
 import { Button } from "@/components/ui/button";
@@ -89,6 +90,7 @@ export function CategoryDetail({ categoryId }: { categoryId: string }) {
     };
     const percent = wholePercentFormat(useNumberLocale());
     const date = useDateFormat();
+    const installmentLabel = useInstallmentLabel();
     const chartMotion = useChartMotion();
     const wide = useViewport({ atLeast: 64 });
     const periodTitle = usePeriodTitle(ledger.firstDayOfMonth, filters.currentKey);
@@ -411,12 +413,27 @@ export function CategoryDetail({ categoryId }: { categoryId: string }) {
                             </TableHeader>
                             <TableBody>
                                 {shown.map((row) => (
-                                    <TableRow key={row.id}>
+                                    <TableRow key={row.key}>
                                         <TableCell className="max-w-64 py-2 ps-0">
                                             <span className="flex min-w-0 flex-col items-start gap-0.5">
-                                                <span className="min-w-0 font-medium wrap-anywhere">
-                                                    {row.note.trim() || category.name}
-                                                </span>
+                                                {row.installment ? (
+                                                    <Link
+                                                        className="focus-visible:outline-app-tint min-w-0 font-medium wrap-anywhere outline-none hover:underline focus-visible:outline-2 focus-visible:outline-offset-2"
+                                                        params={{ planId: row.installment.planId }}
+                                                        to="/installments/$planId"
+                                                    >
+                                                        {row.note.trim() || category.name}
+                                                    </Link>
+                                                ) : (
+                                                    <span className="min-w-0 font-medium wrap-anywhere">
+                                                        {row.note.trim() || category.name}
+                                                    </span>
+                                                )}
+                                                {row.installment ? (
+                                                    <span className="text-app-caption text-app-muted wrap-anywhere">
+                                                        {installmentLabel(row.installment)}
+                                                    </span>
+                                                ) : null}
                                                 {row.categoryId && row.categoryId !== category.localId ? (
                                                     <span className="text-app-muted text-app-caption min-w-0 wrap-anywhere">
                                                         {names.get(row.categoryId)?.name}
