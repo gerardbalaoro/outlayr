@@ -15,6 +15,7 @@ import { keyedLocalId } from "../mcpEntries";
 import { ManagementError } from "../mcpManagement";
 import { isPro } from "../revenuecat";
 import { dieAsConvexError } from "./convexError";
+import { withoutErased } from "./erasedPhotos";
 import { websiteLogoKey } from "./merchantLogo";
 import { merchantLogoUrl, ownsPhotoKey } from "./photoKeys";
 import { isReferenced } from "./profileLedger";
@@ -76,7 +77,9 @@ export const requireConfirmedPhoto = Effect.fn("McpManagement.requireConfirmedPh
             .index("by_key", (q) => q.eq("key", imageKey))
             .first(),
     ]);
-    if (!Option.exists(photo, (row) => row.bytes > 0) && Option.isNone(legacy)) {
+    const isConfirmed = Option.exists(photo, (row) => row.bytes > 0) || Option.isSome(legacy);
+    // An erased photo keeps its size until the store lets go of it.
+    if (!isConfirmed || (yield* withoutErased(userId, [imageKey])).length === 0) {
         return yield* managementError("Upload and confirm the photo in Outlayr before using it.");
     }
 });

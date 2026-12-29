@@ -1274,8 +1274,10 @@ describe("the MCP server", () => {
         expect(accounts[0]).toMatchObject({ ...cycle, artwork: create.artwork, id: accountId });
         const statement = await t.query(internal.mcpLedger.cardStatement, { accountId, user });
         expect(statement.dueDate).toMatch(/-04$/);
-        const update = (expectedVersion: number, patch: Partial<typeof cycle> | { artwork: null }) =>
-            t.mutation(internal.mcpManagement.updateAccount, { accountId, expectedVersion, user, ...patch });
+        const update = (
+            expectedVersion: number,
+            patch: { artwork?: null; creditLimit?: null; paymentDay?: number | null }
+        ) => t.mutation(internal.mcpManagement.updateAccount, { accountId, expectedVersion, user, ...patch });
         await expect(update(card.version, { paymentDay: 32 })).rejects.toThrow("paymentDay");
         const edited = await update(card.version, { paymentDay: 6 });
         expect(edited).toMatchObject({ artwork: create.artwork, initialBalance: -125, paymentDay: 6 });
@@ -1286,6 +1288,14 @@ describe("the MCP server", () => {
         });
         const cleared = await update(edited.version, { artwork: null });
         expect(cleared).toMatchObject({ ...cycle, artwork: null, initialBalance: -125, paymentDay: 6 });
+        // A loan's due day lives in `paymentDay`.
+        await t.run(async (ctx) => {
+            for (const { _id } of await ctx.db.query("accounts").collect()) {
+                await ctx.db.patch(_id, { creditLimit: null, loanTermMonths: 12, statementDay: null });
+            }
+        });
+        await expect(update(cleared.version, { paymentDay: null })).rejects.toThrow("Only a card");
+        await expect(update(cleared.version, { creditLimit: null })).resolves.toMatchObject({ paymentDay: 6 });
     });
 
     it("rejects unverified account images and replaces a logo with a confirmed personal photo", async () => {
@@ -1320,7 +1330,14 @@ describe("the MCP server", () => {
         const key = `transaction-photos/${userId}/card.png`;
         expect((await replace("transaction-photos/another/card.png"))?.isError).toBeTruthy();
         expect((await replace(key))?.isError).toBeTruthy();
-        await t.run((ctx) => ctx.db.insert("photoSizes", { bytes: 1024, key, userId }));
+        const photoId = await t.run(async (ctx) => {
+            for (const { _id } of await ctx.db.query("syncState").collect()) {
+                await ctx.db.patch(_id, { erasedAt: 1 });
+            }
+            return ctx.db.insert("photoSizes", { bytes: 1024, goneBy: Date.now(), key, userId });
+        });
+        expect((await replace(key))?.isError).toBeTruthy();
+        await t.run((ctx) => ctx.db.patch(photoId, { goneBy: undefined }));
         expect(JSON.parse((await replace(key))?.content[0]?.text ?? "{}")).toMatchObject({
             artwork: { imageKey: key },
             id: account.id,

@@ -97,27 +97,38 @@ const resolveSettings = Effect.fn("McpAccounts.resolveSettings")(function* resol
     currency: string,
     row?: AccountsDoc
 ) {
-    const { artwork, creditLimit, paymentDay, statementDay } = options;
-    if (
-        (creditLimit !== undefined || statementDay !== undefined || paymentDay !== undefined) &&
-        (kind !== "liability" || row?.loanTermMonths != null)
-    ) {
+    const saved = {
+        creditLimit: row?.creditLimit ?? null,
+        paymentDay: row?.paymentDay ?? null,
+        statementDay: row?.statementDay ?? null,
+    };
+    const {
+        artwork,
+        creditLimit = saved.creditLimit,
+        paymentDay = saved.paymentDay,
+        statementDay = saved.statementDay,
+    } = options;
+    const isLimitChanged = creditLimit !== saved.creditLimit;
+    const isCycleChanged = paymentDay !== saved.paymentDay || statementDay !== saved.statementDay;
+    // A loan keeps its due day in `paymentDay`, so clearing is refused there too.
+    if ((isLimitChanged || isCycleChanged) && (kind !== "liability" || row?.loanTermMonths != null)) {
         return yield* managementError("Only a card can have a credit limit or billing cycle.");
     }
-    let limit = row?.creditLimit ?? null;
-    if (creditLimit !== undefined) {
-        limit = creditLimit === null ? null : yield* positiveAmount(creditLimit, currency, "credit limit");
-    }
-    const close = statementDay === undefined ? (row?.statementDay ?? null) : statementDay;
-    const due = paymentDay === undefined ? (row?.paymentDay ?? null) : paymentDay;
     if (
-        (statementDay !== undefined || paymentDay !== undefined) &&
-        ((close === null) !== (due === null) ||
-            [close, due].some((day) => day !== null && (!Number.isInteger(day) || day < 1 || day > 31)))
+        isCycleChanged &&
+        ((statementDay === null) !== (paymentDay === null) ||
+            [statementDay, paymentDay].some((day) => day !== null && (!Number.isInteger(day) || day < 1 || day > 31)))
     ) {
         return yield* managementError("Set statementDay and paymentDay to days 1 through 31, or clear both.");
     }
-    const card = { creditLimit: limit, paymentDay: due, statementDay: close };
+    const card = {
+        creditLimit:
+            isLimitChanged && creditLimit !== null
+                ? yield* positiveAmount(creditLimit, currency, "credit limit")
+                : creditLimit,
+        paymentDay,
+        statementDay,
+    };
     if (artwork === undefined && row) {
         const { customColor, emoji, icon, imageColor, imageKey } = row;
         return { ...card, customColor, emoji, icon, imageColor, imageKey };
