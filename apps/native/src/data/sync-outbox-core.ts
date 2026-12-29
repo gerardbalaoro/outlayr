@@ -29,7 +29,14 @@ export const isSyncEnabled = Effect.fn("SyncOutbox.isSyncEnabled")(function* isS
     return yield* Meta.get(db, "syncEnabled").pipe(Effect.mapError(failedAt("gate")));
 });
 
-/** Turning sync off drops the queue, or edits made while signed out would push at the next sign-in. */
+const isSyncPaused = (db: Database) => Meta.get(db, "syncPausedBySignOut").pipe(Effect.mapError(failedAt("gate")));
+
+/** Off, and not because its account signed out. */
+export const isSyncOffByHand = Effect.fn("SyncOutbox.isSyncOffByHand")(function* isSyncOffByHand(db: Database) {
+    return !(yield* isSyncEnabled(db)) && !(yield* isSyncPaused(db));
+});
+
+/** The queue outlives the switch: it is the only record of what this account has not sent. */
 export const setSyncEnabled = Effect.fn("SyncOutbox.setSyncEnabled")(function* setSyncEnabled(
     db: Database,
     enabled: boolean
@@ -40,9 +47,54 @@ export const setSyncEnabled = Effect.fn("SyncOutbox.setSyncEnabled")(function* s
             yield* Meta.set(db, "syncEnabled", enabled).pipe(Effect.mapError(failedAt("gate")));
             // A switch moved by hand ends any session-ended notice: the next pass starts from a clean gate.
             yield* Meta.set(db, "syncSignedOut", false).pipe(Effect.mapError(failedAt("gate")));
-            if (!enabled) {
-                yield* query("gate", () => db.delete(outbox));
+            yield* Meta.remove(db, ["syncPausedBySignOut"]).pipe(Effect.mapError(failedAt("gate")));
+        }),
+        failedAt("gate")
+    );
+});
+
+/** Sync off until the same account is back. A ledger whose switch was off already stays as the person left it. */
+export const pauseSync = Effect.fn("SyncOutbox.pauseSync")(function* pauseSync(db: Database) {
+    yield* transaction(
+        db,
+        Effect.gen(function* write() {
+            const paused = (yield* isSyncEnabled(db)) || (yield* isSyncPaused(db));
+            yield* setSyncEnabled(db, false);
+            if (paused) {
+                yield* Meta.set(db, "syncPausedBySignOut", true).pipe(Effect.mapError(failedAt("gate")));
             }
+        }),
+        failedAt("gate")
+    );
+});
+
+/**
+ * Runs once an account has the ledger open. Someone else's ends the pause: what they write here must not go up as the
+ * first account's by itself.
+ */
+export const resumeSync = Effect.fn("SyncOutbox.resumeSync")(function* resumeSync(db: Database, accountId: string) {
+    yield* transaction(
+        db,
+        Effect.gen(function* write() {
+            if (yield* isSyncPaused(db)) {
+                const adopted = yield* Meta.get(db, "ledgerAdoption").pipe(Effect.mapError(failedAt("gate")));
+                const subject = yield* getSyncAccountSubject(db);
+                yield* setSyncEnabled(db, adopted === accountId && subject === accountId);
+            }
+        }),
+        failedAt("gate")
+    );
+});
+
+/** For an account being deleted. A queue nobody can come back for would keep a joined ledger on this phone forever. */
+export const endSync = Effect.fn("SyncOutbox.endSync")(function* endSync(db: Database) {
+    yield* transaction(
+        db,
+        Effect.gen(function* write() {
+            yield* setSyncEnabled(db, false);
+            // The triggers queue for a named account, even with sync off.
+            yield* Meta.remove(db, ["syncAccountSubject"]).pipe(Effect.mapError(failedAt("subject")));
+            yield* query("gate", () => db.delete(outbox));
         }),
         failedAt("gate")
     );
@@ -71,6 +123,7 @@ export const enableSyncForAccount = Effect.fn("SyncOutbox.enableSyncForAccount")
         Effect.gen(function* write() {
             yield* Meta.set(db, "syncAccountSubject", accountId).pipe(Effect.mapError(failedAt("subject")));
             yield* Meta.set(db, "syncEnabled", true).pipe(Effect.mapError(failedAt("subject")));
+            yield* Meta.remove(db, ["syncPausedBySignOut"]).pipe(Effect.mapError(failedAt("subject")));
         }),
         failedAt("subject")
     );
@@ -176,6 +229,7 @@ export const resetSyncForAccountSwitch = Effect.fn("SyncOutbox.resetSyncForAccou
                     "syncedAt",
                     "syncEnabled",
                     "syncHeldByLimit",
+                    "syncPausedBySignOut",
                     "syncReread",
                     "syncRestoresReread",
                     "syncSignedOut",
