@@ -8,10 +8,10 @@ Sign-in is optional. The app is local-first and must keep working signed out, so
 
 ### What happens to an existing local ledger at first sign-in
 
-Three cases, decided by inspecting the local store at sign-in:
+Four cases, decided by inspecting the local store at sign-in:
 
-1. **Local ledger is untouched, server is not** — zero rows in `transactions` and no category
-   edits beyond the seed set. → **Replace.** Wipe the replicated local tables and pull the
+1. **Local ledger is untouched, server is not** — no rows in any synced table but the starting
+   categories, unedited, and the settings. → **Replace.** Wipe the replicated local tables and pull the
    account's ledger from seq 0. This is the normal second-device case.
 2. **Server is empty** — the first-ever sign-in. → **Adopt.** Push everything local,
    unmodified, as the account's initial ledger. No prompt. An untouched ledger is pushed too:
@@ -21,13 +21,37 @@ Three cases, decided by inspecting the local store at sign-in:
 3. **Both non-empty** — reinstall onto a used account, or a device that was used offline
    signing into an account that already has data. → **Ask, once.** "Keep this iPhone's
    ledger / Keep the account's ledger / Keep both". Silently merging double-counts money;
-   silently wiping destroys it. This is the only case that warrants a prompt, and it is
-   rare enough to afford one.
+   silently wiping destroys it.
+4. **The ledger names another account** (`isAnothers`) and holds entries, or anything that
+   account has not sent. → **Ask**, even when this account is empty: add them to this account,
+   start empty, or sign out. The other account's unsent changes exist only here, so its marker,
+   queue and pause change in the same transaction as the answer, never before one. Signing out
+   from the question leaves all three as they were. An empty queue does not skip the question:
+   it is no proof that everything arrived.
 
 The account a ledger already adopted is not asked again. Signing out only pauses sync
 (`syncPausedBySignOut`), and that account's return turns it back on with whatever waited,
 including what was written meanwhile. A switch turned off by hand stays off, and so does a
 ledger another account opened in between, since what they wrote is not the first one's.
+
+A ledger whose account was deleted is nobody's, like a guest's. `deletedAccounts` in Personal
+notes the ID once the deletion completes, for every profile on the phone, and stays on it.
+Clearing the marker instead would have to happen before the deletion, which can still fail, and
+the check would then ask in the middle of it.
+
+"Start empty" drops rows without tombstones and does not stamp `wipedAt`, which would empty the
+other account's profiles too. Their files stay for that account, off this one's list.
+
+The answer has to rest on what the phone held before the account's rows arrived:
+
+- One check or choice runs per ledger at a time (`inAdoptionTurn`). A replace writes in one transaction, but the app
+  reads on the same SQLite connection, so a second check would see those rows before their marker. A remount or a
+  returning connection is enough to start one.
+- The rows and the marker commit together, and so do the sync gate, the queue and the marker of an adopt. A launch after
+  a kill finds the ledger either untouched or adopted.
+- A replace nobody chose checks again, inside its transaction, that the phone is still untouched. If an entry was logged
+  during the download, it asks.
+- A choice decides everything again before it acts, so one tapped late changes nothing on a ledger already settled.
 
 "Keep both" is a straight union — every row from both sides survives, and the duplicate
 categories are the user's to clean up. Do not attempt automatic de-duplication by name.
@@ -195,7 +219,9 @@ is a whole ledger of its own: its own SQLite file (`outlayr-<profileId>.db`) and
   Personal, the sync and photo passes stay paused, and an invite, a switch or a move into it is
   refused. The file waits, unsent entries included, until that account returns. One with nothing
   unsent is deleted when the signed-in account isn't a member. An answer that arrives after another
-  account signed in counts as signed out, so the outbox stays.
+  account signed in counts as signed out, so the outbox stays. A push also names the account it is from
+  (`accountId`), since Convex can send it again after another sign-in, and the server answers null to
+  any other session. The argument only refuses: the write always goes to the authenticated account.
 - **Erasing a shared profile is its owner's call.** `pushFor` skips a member's erase and hands
   the stored rows back (`shareVerdict`). An erase stamps every row it changes with one instant and
   gives its entries the zero date, so the instant kept in `profileMembers.refusedErase` ties the
