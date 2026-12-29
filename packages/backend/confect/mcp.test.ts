@@ -1250,6 +1250,100 @@ describe("the MCP server", () => {
         });
     });
 
+    it("keeps the opening balance and artwork when the card cycle changes, and the cycle when artwork changes", async () => {
+        const t = setup();
+        const { userId } = await seedProUser(t);
+        const user = { connectionId: "test", scopes: ["ledger:read", "ledger:edit"], userId };
+        const cycle = { creditLimit: 10_000, paymentDay: 4, statementDay: 15 };
+        const create = {
+            ...cycle,
+            artwork: { color: "#123456", icon: "CreditCard" },
+            currency: "USD",
+            idempotencyKey: "card",
+            initialBalance: -125,
+            kind: "liability" as const,
+            name: "Card",
+            user,
+        };
+        const card = await t.mutation(internal.mcpManagement.createAccount, create);
+        await expect(t.mutation(internal.mcpManagement.createAccount, { ...create, paymentDay: 5 })).rejects.toThrow(
+            "different request"
+        );
+        const accountId = card.id;
+        const { accounts } = await t.query(internal.mcpLedger.accountBalances, { user });
+        expect(accounts[0]).toMatchObject({ ...cycle, artwork: create.artwork, id: accountId });
+        const statement = await t.query(internal.mcpLedger.cardStatement, { accountId, user });
+        expect(statement.dueDate).toMatch(/-04$/);
+        const update = (
+            expectedVersion: number,
+            patch: { artwork?: null; creditLimit?: null; paymentDay?: number | null }
+        ) => t.mutation(internal.mcpManagement.updateAccount, { accountId, expectedVersion, user, ...patch });
+        await expect(update(card.version, { paymentDay: 32 })).rejects.toThrow("paymentDay");
+        const edited = await update(card.version, { paymentDay: 6 });
+        expect(edited).toMatchObject({ artwork: create.artwork, initialBalance: -125, paymentDay: 6 });
+        await expect(t.mutation(internal.mcpManagement.createAccount, create)).resolves.toMatchObject({
+            id: accountId,
+            paymentDay: 6,
+            version: edited.version,
+        });
+        const cleared = await update(edited.version, { artwork: null });
+        expect(cleared).toMatchObject({ ...cycle, artwork: null, initialBalance: -125, paymentDay: 6 });
+        // A loan's due day lives in `paymentDay`.
+        await t.run(async (ctx) => {
+            for (const { _id } of await ctx.db.query("accounts").collect()) {
+                await ctx.db.patch(_id, { creditLimit: null, loanTermMonths: 12, statementDay: null });
+            }
+        });
+        await expect(update(cleared.version, { paymentDay: null })).rejects.toThrow("Only a card");
+        await expect(update(cleared.version, { creditLimit: null })).resolves.toMatchObject({ paymentDay: 6 });
+    });
+
+    it("rejects unverified account images and replaces a logo with a confirmed personal photo", async () => {
+        const t = setup();
+        const { userId } = await seedProUser(t);
+        const call = await connect(t, userId, ["ledger:read", "ledger:edit"]);
+        const create = {
+            arguments: {
+                artwork: { website: "bank.com" },
+                currency: "USD",
+                idempotencyKey: "bank",
+                kind: "asset",
+                name: "Bank",
+            },
+            name: "create_account",
+        };
+        vi.stubGlobal("fetch", () => Promise.resolve(new Response(null, { status: 404 })));
+        expect((await call("tools/call", create)).body.result?.isError).toBeTruthy();
+        vi.stubGlobal("fetch", () => Promise.resolve(logoResponse()));
+        const { body } = await call("tools/call", create);
+        const account = JSON.parse(body.result?.content[0]?.text ?? "{}") as { id: string; version: number };
+        expect(account).toMatchObject({ artwork: { imageKey: "merchants/bank.com" } });
+        vi.stubGlobal("fetch", () => Promise.resolve(new Response(null, { status: 404 })));
+        expect((await call("tools/call", create)).body).toStrictEqual(body);
+        const replace = async (imageKey: string) =>
+            (
+                await call("tools/call", {
+                    arguments: { accountId: account.id, artwork: { imageKey }, expectedVersion: account.version },
+                    name: "update_account",
+                })
+            ).body.result;
+        const key = `transaction-photos/${userId}/card.png`;
+        expect((await replace("transaction-photos/another/card.png"))?.isError).toBeTruthy();
+        expect((await replace(key))?.isError).toBeTruthy();
+        const photoId = await t.run(async (ctx) => {
+            for (const { _id } of await ctx.db.query("syncState").collect()) {
+                await ctx.db.patch(_id, { erasedAt: 1 });
+            }
+            return ctx.db.insert("photoSizes", { bytes: 1024, goneBy: Date.now(), key, userId });
+        });
+        expect((await replace(key))?.isError).toBeTruthy();
+        await t.run((ctx) => ctx.db.patch(photoId, { goneBy: undefined }));
+        expect(JSON.parse((await replace(key))?.content[0]?.text ?? "{}")).toMatchObject({
+            artwork: { imageKey: key },
+            id: account.id,
+        });
+    });
+
     it("refuses a stale account update and hides an archived account from account_balances", async () => {
         const t = setup();
         const owner = await seedProUser(t);

@@ -87,6 +87,16 @@ const GOALS = "ledger:goals:read";
 const SERVER = { name: "com.tryoutlayr/ledger", version: "0.1.0" };
 const Whoami = Schema.Struct({ email: Schema.String });
 
+const ACCOUNT_OPTIONS =
+    "Set artwork with an optional color (#RRGGBB) and at most one icon, emoji, website domain for a logo, or imageKey for a confirmed photo or a logo already in the ledger. Only cards (liabilities other than loans) take a positive creditLimit in the account currency and a billing cycle of statementDay and paymentDay (1–31).";
+
+async function checkLogo(website: string | undefined) {
+    const domain = website === undefined ? null : normalizeDomain(website);
+    if (domain !== null && !(await runEdge(logoExists(domain)))) {
+        throw new ConvexError(`Outlayr could not find a logo for ${domain}.`);
+    }
+}
+
 function requireScopes(user: { scopes: string[] }, ...scopes: string[]) {
     if (!scopes.every((scope) => user.scopes.includes(scope))) {
         throw new ConvexError(`This tool also requires ${scopes.join(" and ")}.`);
@@ -114,7 +124,7 @@ export const mcp: McpServer = new AccountMcpServer(components.mcp, {
         [MANAGE]: "Create and change categories, budgets and goals, and manage merchant rules",
         [GOALS]: "Read your savings goals and debt payoff plans",
         [WRITE]: "Add expenses and income for you",
-        [EDIT]: "Change or delete your entries, add transfers, link payments to installments, and create, rename or archive accounts",
+        [EDIT]: "Change or delete your entries, add transfers, link payments to installments, and create, edit or archive accounts, including card settings",
     },
     title: "Outlayr ledger",
     warnings: false,
@@ -126,7 +136,7 @@ export const mcp: McpServer = new AccountMcpServer(components.mcp, {
                     tool({
                         annotations: { readOnlyHint: true },
                         description:
-                            "Every account's balance today, as on Outlayr's Accounts screen: in the account's own currency and in the user's main currency, with its kind and what the user owns, owes and is worth in total. A kind is `asset`, `liability`, or `person`: someone the user lent to or borrowed from, positive when they owe the user and negative when the user owes them, so it counts as owned or owed by its sign. People are listed here though the Accounts screen leaves them out. Entries and transfers dated later than now are not counted. `exact` is false when a rate was missing and part of a figure stayed at face value. Pass an account's `version` as `expectedVersion` to update_account.",
+                            "Every account's balance today, as on Outlayr's Accounts screen: in the account's own currency and in the user's main currency, with its kind, artwork, credit limit, statement and payment days, and what the user owns, owes and is worth in total. A kind is `asset`, `liability`, or `person`: someone the user lent to or borrowed from, positive when they owe the user and negative when the user owes them, so it counts as owned or owed by its sign. People are listed here though the Accounts screen leaves them out. Entries and transfers dated later than now are not counted. `exact` is false when a rate was missing and part of a figure stayed at face value. Pass an account's `version` as `expectedVersion` to update_account.",
                         handler: (ctx, _args, user) => ctx.runQuery(internal.mcpLedger.accountBalances, { user }),
                         returns: SchemaToValidator.compileSchema(AccountBalances),
                         scope: READ,
@@ -146,20 +156,29 @@ export const mcp: McpServer = new AccountMcpServer(components.mcp, {
                 create_account: tool({
                     annotations: { destructiveHint: false, idempotentHint: true },
                     args: SchemaToValidator.compileSchema(Schema.Struct(CreateAccountInput)).fields,
-                    description:
-                        "Create an asset or liability account. `currency` is an ISO 4217 code, or USDT or USDC. `initialBalance` is the opening balance in that currency, default 0, and may be negative for an overdraft. A live account with the same name, any case, is refused. Reuse idempotencyKey on retry; a key stays matched to its request.",
-                    handler: (ctx, args, user) =>
-                        ctx.runMutation(internal.mcpManagement.createAccount, { ...args, user }),
+                    description: `Create an asset or liability account. \`currency\` is an ISO 4217 code, or USDT or USDC. \`initialBalance\` is the opening balance in that currency, default 0, and may be negative for an overdraft. A live account with the same name, any case, is refused. Reuse idempotencyKey on retry; a key stays matched to its request for 30 days. ${
+                        ACCOUNT_OPTIONS
+                    }`,
+                    handler: async (ctx, args, user) => {
+                        // A temporary logo failure must not reject a retry of an already saved account.
+                        const domain =
+                            args.artwork?.website === undefined ? null : normalizeDomain(args.artwork.website);
+                        const logoVerified = domain !== null && (await runEdge(logoExists(domain)));
+                        return ctx.runMutation(internal.mcpManagement.createAccount, { ...args, logoVerified, user });
+                    },
                     returns: SchemaToValidator.compileSchema(CreatedAccount),
                     scope: EDIT,
                 }),
                 update_account: tool({
                     annotations: { openWorldHint: false },
                     args: SchemaToValidator.compileSchema(Schema.Struct(UpdateAccountInput)).fields,
-                    description:
-                        "Rename an account or archive and restore it without changing its ID. Use accountId and expectedVersion from account_balances. `archived` true hides it from accounts and balances; false restores it. Person accounts cannot be changed here.",
-                    handler: (ctx, args, user) =>
-                        ctx.runMutation(internal.mcpManagement.updateAccount, { ...args, user }),
+                    description: `Edit an account, archive it or restore it without changing its ID. Use accountId and expectedVersion from account_balances. \`archived\` true hides it from accounts and balances; false restores it. Person accounts cannot be changed here. Omit fields to keep them. Supplying artwork replaces the whole design. Pass null to clear artwork, creditLimit or both cycle days. ${
+                        ACCOUNT_OPTIONS
+                    }`,
+                    handler: async (ctx, args, user) => {
+                        await checkLogo(args.artwork?.website);
+                        return ctx.runMutation(internal.mcpManagement.updateAccount, { ...args, user });
+                    },
                     returns: SchemaToValidator.compileSchema(Account),
                     scope: EDIT,
                 }),
@@ -330,10 +349,7 @@ export const mcp: McpServer = new AccountMcpServer(components.mcp, {
                         "Transfers and card fees are left out. Returns how many entries `changed`, and how many matching entries `kept` an icon, emoji or color someone chose.",
                     ].join(" "),
                     handler: async (ctx, args, user) => {
-                        const domain = args.website === undefined ? null : normalizeDomain(args.website);
-                        if (domain !== null && !(await runEdge(logoExists(domain)))) {
-                            throw new ConvexError(`Outlayr could not find a logo for ${domain}.`);
-                        }
+                        await checkLogo(args.website);
                         let changed = 0;
                         let kept = 0;
                         let cursor: string | null = null;

@@ -35,7 +35,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 
-import type { TransactionTagsDoc } from "./_generated/docs";
+import type { AccountsDoc, TransactionTagsDoc } from "./_generated/docs";
 import { FunctionImpl, GroupImpl } from "./_generated/server";
 import { DatabaseReader } from "./_generated/services";
 import accountsTable from "./_generated/tables/accounts";
@@ -605,6 +605,24 @@ export const netWorthHistoryOf = Effect.fn("McpLedger.netWorthHistory")(function
     return { currency, months: monthsOf };
 }, Effect.orDie);
 
+export function accountSettings(
+    row: Pick<
+        AccountsDoc,
+        "creditLimit" | "statementDay" | "paymentDay" | "customColor" | "emoji" | "icon" | "imageKey"
+    >
+) {
+    const { customColor: color, emoji, icon, imageKey } = row;
+    return {
+        artwork:
+            color === null && emoji === null && icon === null && imageKey === null
+                ? null
+                : { color, emoji, icon, imageKey },
+        creditLimit: row.creditLimit ?? null,
+        paymentDay: row.paymentDay ?? null,
+        statementDay: row.statementDay ?? null,
+    };
+}
+
 export const accountBalancesOf = Effect.fn("McpLedger.accountBalances")(function* accountBalances(userId: string) {
     const reader = yield* DatabaseReader;
     const currency = (yield* setting(userId, "currency")) ?? "USD";
@@ -652,10 +670,16 @@ export const accountBalancesOf = Effect.fn("McpLedger.accountBalances")(function
         rates,
         clock
     );
-    const versions = new Map(accounts.map((row) => [row.localId, row.seq]));
+    const byId = new Map(accounts.map((row) => [row.localId, row]));
     return {
         ...balances,
-        accounts: balances.accounts.map((account) => ({ ...account, version: versions.get(account.id) ?? 0 })),
+        accounts: balances.accounts.map((account) => {
+            const row = byId.get(account.id);
+            if (!row) {
+                throw new Error("Balance has no matching account.");
+            }
+            return { ...account, ...accountSettings(row), version: row.seq };
+        }),
     };
 }, Effect.orDie);
 

@@ -302,6 +302,10 @@ describe("account_balances", () => {
         expect(result).toStrictEqual({
             accounts: [
                 {
+                    artwork: null,
+                    creditLimit: null,
+                    paymentDay: null,
+                    statementDay: null,
                     balance: roundMoney(accountBalance(checking, checkingCells, buildRateTable([])).total, 2),
                     balanceInMainCurrency: roundMoney(checkingRow?.balance ?? Number.NaN, 2),
                     currency: "USD",
@@ -312,6 +316,10 @@ describe("account_balances", () => {
                     version: checking.seq,
                 },
                 {
+                    artwork: null,
+                    creditLimit: null,
+                    paymentDay: null,
+                    statementDay: null,
                     balance: roundMoney(accountBalance(card, cardCells, eur).total, 2),
                     balanceInMainCurrency: roundMoney(cardRow?.balance ?? Number.NaN, 2),
                     currency: "EUR",
